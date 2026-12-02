@@ -1,0 +1,85 @@
+/*
+ * DineCaptain design tokens.
+ * Colours are HSL channels so Tailwind can apply alpha (bg-brand/10).
+ * Neutrals lean toward the brand indigo ("neel") so greys feel of a piece with it.
+ * Tenant white-label themes override --brand* / --accent* at runtime (see lib/theme.ts),
+ * never the neutrals or status colours, so legibility and meaning stay fixed.
+ */
+/* Light values also apply to any subtree marked data-theme="light" (e.g. the tenant guest app, the E-Operator hero). */
+:root,
+[data-theme="light"] {
+  --font-display: "Plus Jakarta Sans Variable";
+
+  --canvas: 240 22% 96.5%;
+  --surface: 0 0% 100%;
+  --surface-2: 240 25% 98.4%;
+  --surface-3: 238 22% 94%;
+  --ink: 238 32% 12%;
+  --ink-2: 236 13% 36%;
+  --ink-3: 236 11% 42%;
+  --ink-inverse: 0 0% 100%;
+  --line: 238 20% 90.5%;
+  --line-strong: 238 15% 81%;
+
+  --brand: 237 52% 33%;
+  --brand-strong: 237 56% 25%;
+  --brand-soft: 236 72% 96%;
+  --brand-ink: 0 0% 100%;
+
+  --accent: 38 96% 52%;
+  --accent-soft: 42 100% 93%;
+  --accent-ink: 30 60% 14%;
+  --accent-text: 30 70% 24%;
+
+  --ok: 153 66% 27%;
+  --ok-soft: 150 55% 93.5%;
+  --warn: 25 92% 37%;
+  --warn-soft: 34 100% 93.5%;
+  --crit: 354 72% 46%;
+  --crit-soft: 354 90% 96%;
+  --info: 199 82% 38%;
+  --info-soft: 198 80% 94%;
+
+  /* FSSAI veg / non-veg marks */
+  --veg: 145 70% 30%;
+  --nonveg: 18 72% 34%;
+
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --canvas: 237 26% 6.5%;
+  --surface: 237 22% 10%;
+  --surface-2: 237 20% 12.5%;
+  --surface-3: 237 18% 16%;
+  --ink: 236 30% 96%;
+  --ink-2: 236 14% 74%;
+  --ink-3: 236 10% 63%;
+  --ink-inverse: 238 32% 10%;
+  --line: 237 16% 19%;
+  --line-strong: 237 13% 27%;
+
+  --brand: 236 82% 74%;
+  --brand-strong: 236 90% 82%;
+  --brand-soft: 237 38% 19%;
+  --brand-ink: 238 40% 10%;
+
+  --accent: 40 98% 58%;
+  --accent-soft: 36 50% 16%;
+  --accent-ink: 30 60% 10%;
+  --accent-text: 40 95% 68%;
+
+  --ok: 150 58% 52%;
+  --ok-soft: 152 40% 14%;
+  --warn: 30 95% 58%;
+  --warn-soft: 28 55% 15%;
+  --crit: 354 88% 64%;
+  --crit-soft: 354 50% 17%;
+  --info: 198 85% 60%;
+  --info-soft: 199 50% 15%;
+
+  --veg: 145 60% 48%;
+  --nonveg: 18 70% 56%;
+
+  color-scheme: dark;
+}

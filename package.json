@@ -1,0 +1,10 @@
+{
+  "name": "dinecaptain",
+  "private": true,
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "dev": "pnpm --filter @dinecaptain/web dev",
+    "build": "pnpm --filter @dinecaptain/web build",
+    "test": "pnpm --filter @dinecaptain/web test"
+  }
+}
