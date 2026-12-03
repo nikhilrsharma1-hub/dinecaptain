@@ -40,7 +40,7 @@ export function Receipt() {
         </header>
         <dl className="mt-4 grid grid-cols-2 gap-y-0.5 border-y border-dashed border-black/50 py-2">
           <dt>Bill no.</dt><dd className="tnum text-right font-bold">{bill.invoice_number}</dd>
-          <dt>Table</dt><dd className="text-right font-bold">{r.data.table_label}</dd>
+          <dt>{r.data.table_label.startsWith("Takeaway") ? "Order" : "Table"}</dt><dd className="text-right font-bold">{r.data.table_label}</dd>
           <dt>Date</dt><dd className="tnum text-right">{when(bill.issued_at!)}</dd>
         </dl>
         <table className="mt-2 w-full">

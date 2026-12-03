@@ -71,9 +71,9 @@ async def facts(conn) -> dict:
         (
             await conn.execute(
                 text(
-                    "select o.number, dt.label, extract(epoch from now() - o.created_at) age, max(oi.prep_minutes) target, sum(oi.qty)::int dishes "
-                    "from order_items oi join orders o on o.id = oi.order_id join dining_tables dt on dt.id = o.table_id "
-                    "where oi.status in ('queued', 'preparing') group by o.id, o.number, dt.label, o.created_at order by o.created_at"
+                    "select o.number, coalesce(dt.label, 'Takeaway ' || ss.pickup_code) label, extract(epoch from now() - o.created_at) age, max(oi.prep_minutes) target, sum(oi.qty)::int dishes "
+                    "from order_items oi join orders o on o.id = oi.order_id left join dining_tables dt on dt.id = o.table_id join dining_sessions ss on ss.id = o.session_id "
+                    "where oi.status in ('queued', 'preparing') group by o.id, o.number, dt.label, ss.pickup_code, o.created_at order by o.created_at"
                 )
             )
         )
@@ -222,7 +222,7 @@ def kitchen_lines(f: dict) -> list[dict]:
     late = [t for t in f["tickets"] if t["age"] > t["target"] * 60]
     out = [
         line("critical" if t["age"] > t["target"] * 90 else "attention",
-             f"Order #{t['number']} for table {t['label']} has been in the kitchen {_mins(t['age'])}, past its {t['target']} minute target.", "Kitchen display", "/kds")
+             f"Order #{t['number']} for {t['label'] if t['label'].startswith('Takeaway') else 'table ' + t['label']} has been in the kitchen {_mins(t['age'])}, past its {t['target']} minute target.", "Kitchen display", "/kds")
         for t in late
     ]  # fmt: skip
     cooking = sum(t["dishes"] for t in f["tickets"])
@@ -370,15 +370,15 @@ select * from (
          coalesce(pr.full_name, '') who, null::int amount, t.source note
   from task_events e join tasks t on t.id = e.task_id join dining_tables dt on dt.id = t.table_id left join profiles pr on pr.user_id = e.actor
   union all
-  select o.created_at, 'order', o.source, dt.label, coalesce(pr.full_name, ''), o.total_paise, '#' || o.number
-  from orders o join dining_tables dt on dt.id = o.table_id left join profiles pr on pr.user_id = o.created_by
+  select o.created_at, 'order', o.source, coalesce(dt.label, 'Takeaway ' || ss.pickup_code), coalesce(pr.full_name, ''), o.total_paise, '#' || o.number
+  from orders o left join dining_tables dt on dt.id = o.table_id join dining_sessions ss on ss.id = o.session_id left join profiles pr on pr.user_id = o.created_by
   union all
-  select p.confirmed_at, 'payment', p.method, dt.label, coalesce(pr.full_name, ''), p.amount_paise + p.tip_paise, null
-  from payments p join bills b on b.id = p.bill_id join dining_tables dt on dt.id = b.table_id left join profiles pr on pr.user_id = p.created_by
+  select p.confirmed_at, 'payment', p.method, coalesce(dt.label, 'Takeaway ' || ss.pickup_code), coalesce(pr.full_name, ''), p.amount_paise + p.tip_paise, null
+  from payments p join bills b on b.id = p.bill_id left join dining_tables dt on dt.id = b.table_id join dining_sessions ss on ss.id = b.session_id left join profiles pr on pr.user_id = p.created_by
   where p.status = 'succeeded'
   union all
-  select r.created_at, 'refund', p.method, dt.label, coalesce(pr.full_name, ''), r.amount_paise + r.tip_paise, r.reason
-  from refunds r join payments p on p.id = r.payment_id join bills b on b.id = p.bill_id join dining_tables dt on dt.id = b.table_id
+  select r.created_at, 'refund', p.method, coalesce(dt.label, 'Takeaway ' || ss.pickup_code), coalesce(pr.full_name, ''), r.amount_paise + r.tip_paise, r.reason
+  from refunds r join payments p on p.id = r.payment_id join bills b on b.id = p.bill_id left join dining_tables dt on dt.id = b.table_id join dining_sessions ss on ss.id = b.session_id
   left join profiles pr on pr.user_id = r.created_by
   union all
   select a.at, a.action, null, dt.label, coalesce(pr.full_name, ''), (a.meta->>'balance_paise')::int, a.meta->>'reason'

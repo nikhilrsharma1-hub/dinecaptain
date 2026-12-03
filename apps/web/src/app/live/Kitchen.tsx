@@ -98,6 +98,7 @@ function Ticket({ t, age, done, onItem, onBump }: { t: KdsTicket; age: number; d
       <div className={cn("flex items-center gap-3 px-4 py-3", state === "late" ? "bg-crit text-canvas" : state === "warn" ? "bg-warn text-canvas" : state === "done" ? "bg-ok-soft" : "bg-surface-3")}>
         <div className="min-w-0 flex-1">
           <p className="flex items-baseline gap-2"><span className="text-2xl font-black leading-none tracking-tight">{t.table_label}</span><span className="text-xs font-bold">#{t.number}</span></p>
+          {t.takeaway && <p className="text-xs font-bold">{t.contact_name}{t.pickup_at ? ` · pickup ${new Date(t.pickup_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : ""}</p>}
           <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold">{t.source === "guest" ? <><Smartphone size={12} aria-hidden /> Guest phone</> : <><User size={12} aria-hidden /> Waiter</>}</p>
         </div>
         <div className="text-right">

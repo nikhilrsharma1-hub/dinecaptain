@@ -17,7 +17,10 @@ import { WaiterApp } from "./live/WaiterApp";
 import { ConfirmHost } from "./components/Confirm";
 import { Toasts } from "./components/Toasts";
 import { Choose } from "./routes/Choose";
+import { CustomersPage, TakeawayQueuePage } from "./routes/Growth";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
+import { RewardsPage } from "./routes/Rewards";
+import { PickupStatusPage, TakeawayOrderPage } from "./routes/Takeaway";
 import { QrKitPage, QrPrintPage } from "./routes/QrKit";
 import { Floor } from "./routes/Floor";
 import { Join } from "./routes/Join";
@@ -75,7 +78,7 @@ function useCanonicalHost() {
 }
 
 const LEADS = ["owner", "manager", "captain"];
-const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"], stock: ["owner", "manager", "chef"] };
+const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"], stock: ["owner", "manager", "chef"], takeaway: [...LEADS, "waiter", "cashier", "chef"] };
 
 function RequireWorkspace({ managers, only, children }: { managers?: boolean; only?: keyof typeof ROLES; children?: ReactNode }) {
   const me = useSession((s) => s.me);
@@ -144,6 +147,7 @@ const router = createBrowserRouter([
             { path: "staff", element: <Staff /> },
             { path: "floor", element: <Floor /> },
             { path: "qr", element: <QrKitPage /> },
+            { path: "customers", element: <CustomersPage /> },
             { path: "reports", element: <Reports /> },
           ] },
           { path: "menu", element: <Menu /> },
@@ -153,12 +157,16 @@ const router = createBrowserRouter([
           { path: "operator", element: <RequireWorkspace only="leads"><Operator /></RequireWorkspace> },
           { path: "billing", element: <RequireWorkspace only="desk"><Billing /></RequireWorkspace> },
           { path: "inventory", element: <RequireWorkspace only="stock"><Inventory /></RequireWorkspace> },
+          { path: "takeaway", element: <RequireWorkspace only="takeaway"><TakeawayQueuePage /></RequireWorkspace> },
         ],
       },
       { path: "staff", element: <RequireWorkspace only="floor"><WaiterApp /></RequireWorkspace> },
       { path: "kds", element: <RequireWorkspace only="kitchen"><Kitchen /></RequireWorkspace> },
       { path: "app/qr/print", element: <RequireWorkspace managers><QrPrintPage /></RequireWorkspace> },
       { path: "menu", element: <MenuPage /> },
+      { path: "order", element: <TakeawayOrderPage /> },
+      { path: "pickup/:token", element: <PickupStatusPage /> },
+      { path: "rewards", element: <RewardsPage /> },
       { path: "dns-steps/:token", element: <DnsStepsPage /> },
       { path: "receipt/:billId", element: <RequireWorkspace only="floor"><Receipt /></RequireWorkspace> },
       { path: "t/:token", element: <GuestApp /> },

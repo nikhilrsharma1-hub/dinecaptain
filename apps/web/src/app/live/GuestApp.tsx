@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { BellRing, BookOpen, Check, ChefHat, CircleCheck, ClipboardList, DoorClosed, Droplets, Hand, MessageSquare, Plus, QrCode, Receipt, Search, WifiOff } from "lucide-react";
+import { BellRing, BookOpen, Check, ChefHat, CircleCheck, ClipboardList, DoorClosed, Droplets, Gift, Hand, MessageSquare, Plus, QrCode, Receipt, Search, WifiOff, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmt, splitEqual } from "@/lib/money";
 import { deriveBrand } from "@/lib/theme";
 import { clock } from "@/lib/time";
 import { Alert, Button, Spinner } from "@/ui";
-import { api, ApiError, type GuestState, type LiveMenu, type LiveMenuItem, type TaskKind } from "../api";
+import { api, ApiError, type GuestState, type LiveMenu, type LiveMenuItem, type MemberConfig, type TaskKind } from "../api";
 import { Dialog } from "../components/Dialog";
 import { DietMark } from "../components/DietMark";
 import { Monogram } from "../components/Monogram";
@@ -106,6 +106,7 @@ export function GuestApp() {
         </header>
 
         <main className="min-h-0 flex-1 pb-24">
+          {tab === "menu" && <RewardsNudge linked={!!state.member_linked} onLinked={accept} />}
           {tab === "menu" && <MenuTab menu={menu} error={menuError} cart={cart} setCart={setCart} retry={() => void loadMenu()} />}
           {tab === "orders" && <OrdersTab state={state} fresh={justOrdered} onMenu={() => setTab("menu")} />}
           {tab === "service" && <ServiceTab state={state} accept={accept} onEnded={() => setPhase("ended")} />}
@@ -140,6 +141,36 @@ export function GuestApp() {
   );
 }
 
+/** Optional membership, never in the way: a small card that can be closed. Members add the visit with one tap. */
+function RewardsNudge({ linked, onLinked }: { linked: boolean; onLinked: (s: GuestState) => void }) {
+  const [cfg, setCfg] = useState<MemberConfig | null>(null);
+  const [hidden, setHidden] = useState(() => { try { return sessionStorage.getItem("dc-rewards-hidden") === "1"; } catch { return false; } });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void api<MemberConfig>(`/public/members/config?host=${encodeURIComponent(window.location.host)}`).then(setCfg).catch(() => undefined); }, []);
+  if (!cfg || hidden || (!cfg.enabled && !cfg.signed_in)) return null;
+  if (cfg.signed_in && linked) return <p className="mx-5 mb-3 flex items-center gap-2 rounded-xl bg-brand-soft px-4 py-2.5 text-sm font-semibold text-brand-strong"><Gift size={16} aria-hidden /> This visit is on your rewards.</p>;
+  const hide = () => { setHidden(true); try { sessionStorage.setItem("dc-rewards-hidden", "1"); } catch { /* private mode */ } };
+  return (
+    <div className="mx-5 mb-3 flex items-center gap-3 rounded-xl border border-brand/30 px-4 py-3">
+      <Gift size={20} className="shrink-0 text-brand" aria-hidden />
+      <div className="min-w-0 flex-1 text-sm">
+        {cfg.signed_in ? (<>
+          <p className="font-semibold">You're a rewards member</p>
+          <button className="font-semibold text-brand underline" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { onLinked(await api<GuestState>("/guest/member/link", { method: "POST" })); } catch (e) { if (e instanceof ApiError) setCfg({ ...cfg, signed_in: e.code !== "not_member" }); }
+            setBusy(false);
+          }}>Add this visit to my rewards</button>
+        </>) : (<>
+          <p className="font-semibold">{cfg.join_offer || "Join our rewards"}</p>
+          <a className="font-semibold text-brand underline" href="/rewards">Join rewards</a><span className="text-ink-2"> · optional</span>
+        </>)}
+      </div>
+      <button onClick={hide} aria-label="Hide rewards" className="grid h-9 w-9 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-surface-3"><X size={16} aria-hidden /></button>
+    </div>
+  );
+}
+
 export function Notice({ icon, title, body, action }: { icon: React.ReactNode; title: string; body: string; action?: React.ReactNode }) {
   return (
     <main className="grid min-h-dvh place-items-center bg-surface p-6 text-center">
@@ -154,7 +185,7 @@ export function Notice({ icon, title, body, action }: { icon: React.ReactNode; t
 }
 
 /** The menu. `browseOnly` (the restaurant's door code) shows dishes and prices without ordering. */
-export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false }: { menu: LiveMenu | null; error: string | null; cart: CartLine[]; setCart: React.Dispatch<React.SetStateAction<CartLine[]>>; retry: () => void; browseOnly?: boolean }) {
+export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false, intro }: { menu: LiveMenu | null; error: string | null; cart: CartLine[]; setCart: React.Dispatch<React.SetStateAction<CartLine[]>>; retry: () => void; browseOnly?: boolean; intro?: { title: string; body: string } }) {
   const [query, setQuery] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
   const [open, setOpen] = useState<LiveMenuItem | null>(null);
@@ -181,7 +212,10 @@ export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false 
     <div>
       <div className="px-5">
         <div className="rounded-2xl bg-brand-soft p-4">
-          {browseOnly ? (<>
+          {intro ? (<>
+            <h1 className="font-display text-xl font-bold leading-tight text-brand-strong">{intro.title}</h1>
+            <p className="mt-1 text-sm text-ink-2">{intro.body}</p>
+          </>) : browseOnly ? (<>
             <h1 className="font-display text-xl font-bold leading-tight text-brand-strong">Our menu</h1>
             <p className="mt-1 text-sm text-ink-2">To order, scan the code on your table.</p>
           </>) : (<>

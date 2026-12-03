@@ -37,8 +37,8 @@ async def _lookup(ref: str):
             (
                 await conn.execute(
                     text(
-                        "select p.amount_paise, p.tip_paise, p.status, p.return_path, p.label, tn.name restaurant, t.label table_label "
-                        "from payments p join bills b on b.id = p.bill_id join dining_tables t on t.id = b.table_id "
+                        "select p.amount_paise, p.tip_paise, p.status, p.return_path, p.label, tn.name restaurant, coalesce(t.label, 'Takeaway ' || ss.pickup_code) table_label "
+                        "from payments p join bills b on b.id = p.bill_id left join dining_tables t on t.id = b.table_id join dining_sessions ss on ss.id = b.session_id "
                         "join tenants tn on tn.id = p.tenant_id where p.provider_ref = :r"
                     ),
                     {"r": ref},

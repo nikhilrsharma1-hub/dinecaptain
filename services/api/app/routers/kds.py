@@ -12,6 +12,7 @@ from ..deps import Principal, current_principal
 from ..errors import ApiError
 from ..events import emit
 from ..schemas import AdvanceIn
+from . import takeaway
 
 router = APIRouter(prefix="/api/v1/kds", tags=["kitchen"])
 
@@ -24,8 +25,9 @@ async def kds_payload(conn, station: uuid.UUID | None) -> dict:
                 text(
                     "select oi.id, oi.order_id, oi.name, oi.diet, oi.qty, oi.modifiers, oi.note, oi.status, oi.station_id, oi.station_name, "
                     "oi.prep_minutes, oi.queued_at, oi.started_at, oi.ready_at, o.number, o.note order_note, o.allergy_note, o.created_at, "
-                    "o.source, t.label table_label from order_items oi join orders o on o.id = oi.order_id "
-                    "join dining_tables t on t.id = o.table_id where oi.status in ('queued', 'preparing', 'ready') "
+                    "o.source, coalesce(t.label, 'Takeaway ' || ss.pickup_code) table_label, ss.kind, ss.contact_name, ss.pickup_at from order_items oi join orders o on o.id = oi.order_id "
+                    "left join dining_tables t on t.id = o.table_id join dining_sessions ss on ss.id = o.session_id "
+                    "where oi.status in ('queued', 'preparing', 'ready') and (ss.kind = 'dine_in' or ss.pickup_state in ('placed', 'accepted', 'ready')) "
                     "order by o.created_at, o.number, oi.name"
                 )
             )
@@ -46,6 +48,9 @@ async def kds_payload(conn, station: uuid.UUID | None) -> dict:
                 "order_id": r["order_id"],
                 "number": r["number"],
                 "table_label": r["table_label"],
+                "takeaway": r["kind"] == "takeaway",
+                "contact_name": r["contact_name"],
+                "pickup_at": r["pickup_at"],
                 "source": r["source"],
                 "note": r["order_note"],
                 "allergy_note": r["allergy_note"],
@@ -108,7 +113,9 @@ async def _advance(conn, tid: uuid.UUID, where: str, params: dict, to: str) -> N
     order_ids = {m.order_id for m in moved}
     for oid in order_ids:
         o = (await conn.execute(text("select session_id, table_id, outlet_id, number from orders where id = :o"), {"o": oid})).one()
-        if to == "ready":
+        if to == "ready" and o.table_id is None:
+            await takeaway.kitchen_finished(conn, tid, o.session_id)  # no waiter to call: it's ready to collect
+        elif to == "ready":
             for st in {m.station_id for m in moved if m.order_id == oid}:
                 left = (
                     await conn.execute(

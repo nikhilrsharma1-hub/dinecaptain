@@ -176,3 +176,21 @@ Known limits:
 - The public-suffix list for short DNS names covers the common multi-part suffixes (co.in, co.uk, ...), not every one; the full name is always shown too.
 - Logos aren't stored yet, so cards use the restaurant's monogram and colour.
 
+
+## Growth phase 1: membership and takeaway (done)
+
+From the Customer Intelligence, Loyalty & Growth addendum (rev 1.1), phases 1–2.
+
+- [x] Migration 0009: `customers`, `customer_consents` (append-only), `customer_challenges`, `member_tokens`; a takeaway order is a visit with no table (`dining_sessions.kind = 'takeaway'` with pickup code, time, state and contact), so orders, kitchen tickets, bills and payments are unchanged. RLS on every new table.
+- [x] Optional membership at `/rewards` and from a closable card on the table app: name, mobile, optional birthday, and a separate unticked WhatsApp-offers box (wording and version recorded). The number is confirmed before anything private is shown: the guest's screen shows a 6-digit code, staff check the number on the guest's phone and type number + code ("Confirm a member", waiter/captain/manager/cashier). WhatsApp-code confirmation is added with the WhatsApp phase. A challenge signs in only the phone that started it, once.
+- [x] Members see their visits, change details, switch offers off (a new consent entry), sign out, or delete their details. A visit is added only by the member's own tap at the table, or by ordering takeaway while signed in. Cameras are never used to recognise anyone.
+- [x] Customers at `/app/customers` (owner, manager): search, groups (new, repeat, 5+ visits, not seen 30 days, birthday in 14 days, offers on), detail with consent history, CSV export (owner only, audit-logged, formula-safe), deletion for privacy requests. Settings for rewards and takeaway live here.
+- [x] Takeaway at `/order`: the restaurant's own link, the same menu, a pickup time (as soon as ready, or a 15-minute slot today, after the owner's lead time), name and mobile. No delivery fields anywhere. The customer gets `/pickup/<link>` with a 4-digit pickup code and live progress.
+- [x] The kitchen sees "Takeaway 4821 · Ravi · pickup 7:30". When the last dish is ready the order becomes ready to collect (no waiter task). The counter queue at `/app/takeaway`: accept, mark ready, take payment at the billing desk, hand over against the pickup code (paid first), cancel with a reason (leads, cashier). Billing desk, receipts, payments and E-Operator label takeaway orders.
+- [x] QR codes page: takeaway and rewards links with their own QR downloads.
+- [x] Tests: 5 API tests (staff confirmation and roles, privacy and isolation, CSV safety, takeaway through kitchen and bill, cancel, member visit linking, settings roles) and two browser flows (takeaway from phone to hand-over; join rewards and staff confirmation), with axe checks.
+
+Known limits:
+- Takeaway is paid at the counter; online prepayment joins with the real payment provider.
+- No pickup-ready message yet (WhatsApp phase). The pickup page updates itself every 10 seconds.
+- One outlet: takeaway goes to the first outlet until multi-outlet is built.

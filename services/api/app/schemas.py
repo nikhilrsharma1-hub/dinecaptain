@@ -534,3 +534,82 @@ class SupplierIn(In):
     name: str = Field(min_length=1, max_length=80)
     phone: str = Field(default="", max_length=30)
     note: str = Field(default="", max_length=200)
+
+
+# --- Growth: members and takeaway ------------------------------------------------------------------------------
+
+PHONE_RE = re.compile(r"^\+[1-9][0-9]{7,14}$")
+MMDD_RE = re.compile(r"^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
+# Shown next to the opt-in box. A change of wording needs a new version, so each consent records what was agreed.
+CONSENT_WORDING = "Send me offers and news from this restaurant on WhatsApp. I can stop them at any time."
+CONSENT_VERSION = "wa-1"
+
+
+def phone_e164(v: str) -> str:
+    """+91 98765 43210, 098765 43210 or 9876543210 -> +919876543210. Other countries need the + and code."""
+    s = re.sub(r"[\s().-]", "", v or "")
+    if s.startswith("00"):
+        s = "+" + s[2:]
+    if re.fullmatch(r"0?[6-9][0-9]{9}", s):  # an Indian mobile without the country code
+        s = "+91" + s[-10:]
+    if not PHONE_RE.match(s):
+        raise ValueError("Enter a mobile number, like 98765 43210 or +44 7700 900123.")
+    return s
+
+
+def _mmdd(v: str | None) -> str | None:
+    if v in (None, ""):
+        return None
+    if not MMDD_RE.match(v):
+        raise ValueError("Use month and day, like 08-24.")
+    return v
+
+
+class MemberJoinIn(In):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(min_length=6, max_length=30)
+    birthday: str | None = None
+    marketing: bool = False  # separate from joining; unticked by default
+
+    _p = field_validator("phone")(lambda cls, v: phone_e164(v))
+    _b = field_validator("birthday")(lambda cls, v: _mmdd(v))
+
+
+class MemberConfirmIn(In):
+    phone: str = Field(min_length=6, max_length=30)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+    _p = field_validator("phone")(lambda cls, v: phone_e164(v))
+
+
+class CustomerPatch(In):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    birthday: str | None = None
+    anniversary: str | None = None
+    preferences: dict[str, Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=10)
+    marketing: bool | None = None
+
+    _b = field_validator("birthday", "anniversary")(lambda cls, v: _mmdd(v))
+
+
+class TakeawayOrderIn(OrderIn):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(min_length=6, max_length=30)
+    pickup_at: datetime | None = None  # None: as soon as it's ready
+
+    _p = field_validator("phone")(lambda cls, v: phone_e164(v))
+
+
+class PickupIn(In):
+    code: str | None = Field(default=None, pattern=r"^[0-9]{4}$")  # what the customer says at the counter
+
+
+class CancelTakeawayIn(In):
+    reason: str = Field(min_length=2, max_length=200)
+
+
+class GrowthSettingsIn(In):
+    members_enabled: bool | None = None
+    join_offer: str | None = Field(default=None, max_length=120)
+    takeaway_enabled: bool | None = None
+    takeaway_lead_minutes: int | None = Field(default=None, ge=5, le=180)
