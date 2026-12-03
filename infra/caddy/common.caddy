@@ -9,8 +9,12 @@ handle /api/internal/* {
 
 # Live camera view (HLS) from the media server, when it runs. Each request carries a short-lived token the media
 # server checks with the API; without the media profile this simply answers 502.
+# The media server knows nothing of the /media prefix: its redirects (a cookie check on the first HLS request) point
+# at /c/..., so put the prefix back on the way out.
 handle_path /media/* {
-	reverse_proxy {$MEDIA_UPSTREAM:dinecaptain-media:8888}
+	reverse_proxy {$MEDIA_UPSTREAM:dinecaptain-media:8888} {
+		header_down Location ^/ /media/
+	}
 }
 
 handle /api/* {
