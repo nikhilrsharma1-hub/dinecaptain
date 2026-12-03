@@ -613,3 +613,62 @@ class GrowthSettingsIn(In):
     join_offer: str | None = Field(default=None, max_length=120)
     takeaway_enabled: bool | None = None
     takeaway_lead_minutes: int | None = Field(default=None, ge=5, le=180)
+
+
+# --- Growth: offers and loyalty --------------------------------------------------------------------------------
+
+RewardType = Literal["free_item", "fixed_amount", "percent", "buy_x_get_y", "bonus_points"]
+
+
+class OfferIn(In):
+    title: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=300)
+    reward_type: RewardType
+    item_id: uuid.UUID | None = None
+    qty: int = Field(default=1, ge=1, le=10)
+    amount_paise: int | None = Field(default=None, gt=0, le=10_000_000)
+    percent_bps: int | None = Field(default=None, ge=100, le=10000)
+    max_discount_paise: int | None = Field(default=None, gt=0, le=10_000_000)
+    buy_qty: int | None = Field(default=None, ge=1, le=10)
+    bonus_points: int | None = Field(default=None, ge=1, le=100000)
+    audience: Literal["all", "new", "returning", "inactive", "birthday"] = "all"
+    modes: Literal["both", "dine_in", "takeaway"] = "both"
+    min_order_paise: int = Field(default=0, ge=0, le=10_000_000)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    claim_mode: Literal["instant", "next_visit"] = "instant"
+    valid_days: int = Field(default=30, ge=1, le=365)
+    per_customer_limit: int = Field(default=1, ge=1, le=100)
+    total_limit: int | None = Field(default=None, ge=1, le=1_000_000)
+
+
+class LoyaltyProgramIn(In):
+    enabled: bool
+    earn_mode: Literal["spend", "visit"] = "spend"
+    paise_per_point: int = Field(default=1000, ge=100, le=1_000_000)
+    points_per_visit: int = Field(default=10, ge=1, le=10000)
+    min_spend_paise: int = Field(default=0, ge=0, le=10_000_000)
+    modes: Literal["both", "dine_in", "takeaway"] = "both"
+    expiry_days: int | None = Field(default=None, ge=30, le=1095)
+
+
+class RewardDefinitionIn(In):
+    title: str = Field(min_length=2, max_length=80)
+    reward_type: Literal["free_item", "fixed_amount"]
+    item_id: uuid.UUID | None = None
+    qty: int = Field(default=1, ge=1, le=10)
+    amount_paise: int | None = Field(default=None, gt=0, le=10_000_000)
+    points_cost: int = Field(ge=1, le=1_000_000)
+
+
+class ActiveIn(In):
+    active: bool
+
+
+class PointsAdjustIn(In):
+    points: int = Field(ge=-100000, le=100000)
+    reason: str = Field(min_length=2, max_length=200)
+
+
+class ApplyRewardIn(In):
+    reward_id: uuid.UUID

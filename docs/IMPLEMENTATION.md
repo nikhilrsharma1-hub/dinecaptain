@@ -194,3 +194,20 @@ Known limits:
 - Takeaway is paid at the counter; online prepayment joins with the real payment provider.
 - No pickup-ready message yet (WhatsApp phase). The pickup page updates itself every 10 seconds.
 - One outlet: takeaway goes to the first outlet until multi-outlet is built.
+
+## Growth phase 2: offers and loyalty points (done)
+
+Addendum phase 3 ("Offers & loyalty").
+
+- [x] Migration 0010: `offers` + `offer_versions` (each publish or live edit freezes a version; issued rewards keep theirs), `customer_rewards` (one entitlement per member: available → reserved on a bill → redeemed when paid), `loyalty_programs`, `reward_definitions` (what points buy), and the append-only `loyalty_transactions` ledger. A bill earns once and a reward is redeemed once (unique indexes). RLS on every table.
+- [x] Offer builder at `/app/offers` in three steps (reward, who and when, review with a guest-card preview): free dish, amount off, percentage off (with a cap), buy X get Y, bonus points; audience (all, new on joining, returning, not seen 30 days, birthday week), dine-in/takeaway/both, minimum order, start/end dates, straight away or from the next visit, days to use, per-member and total limits. Lifecycle: draft, active (or scheduled), paused, ended, archived. The list shows issued, used and still-to-use counts and warns before editing a live offer.
+- [x] Points programme: on spend (before tax, after discounts) or per paid visit, minimum spend, modes, optional expiry after N days without earning. Catalogue of rewards bought with points; points are held while the reward is unused and spent only when the bill is paid.
+- [x] Rewards are bill discounts, so GST follows the discounted value (a free dish's line pays no tax). They never combine with a manual discount (either way round). Applied by the member from the bill tab on their phone, or by staff at the billing desk, only for the member linked to that visit; taken off again before payment.
+- [x] Settlement: paying the bill redeems the reward and earns points; a refund that reopens the bill reverses that bill's points and puts the reward back on the bill (points rewards give their points back until paid again); paying again re-earns once; voiding releases the reward. Retries and duplicate webhooks can't double-count.
+- [x] "New member" offers are issued on joining. Members claim other offers and spend points on `/rewards`, see expiry and terms, and their points history.
+- [x] Owners and managers can correct a member's points with a reason (ledger + audit log; can't go below zero).
+- [x] Tests: 5 API tests (builder rules and versions; welcome reward on the bill with tax on the discounted value and points on paid spend; refund reversal, re-pay, void release, ledger order; points catalogue, held points, item-must-be-ordered, other members, adjustments and roles; percent cap, buy-X-get-Y, take-off, isolation) and a browser flow (build and publish in the builder, points on, join, welcome reward used on the bill from the guest's phone), with axe checks.
+
+Known limits:
+- A reward applies to one bill; split bills share it on the one bill.
+- Expiry of a reward is checked when it's used or listed (no background job needed); points expiry is written lazily on the member's next activity.

@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import text
 
+from . import loyalty
 from .audit import audit
 from .config import get_settings
 from .db import tx
@@ -77,7 +78,7 @@ def discount_amount(subtotal: int, kind: str, value: int) -> int:
 
 # ---------- reading ----------
 
-BILL_COLS = "id, session_id, table_id, invoice_seq, status, lines, subtotal_paise, discount_paise, discount_reason, tax_paise, total_paise, issued_at, paid_at"
+BILL_COLS = "id, session_id, table_id, invoice_seq, status, lines, subtotal_paise, discount_paise, discount_reason, tax_paise, total_paise, issued_at, paid_at, reward_id"
 
 
 async def live_bill(conn, session_id: uuid.UUID, lock: bool = False):
@@ -149,7 +150,7 @@ async def bill_view(conn, session_id: uuid.UUID) -> dict:
     m = await money_in(conn, b.id)
     return {
         "id": b.id, "status": b.status, "invoice_number": invoice_number(b.invoice_seq), "lines": b.lines,
-        "subtotal_paise": b.subtotal_paise, "discount_paise": b.discount_paise, "discount_reason": b.discount_reason,
+        "subtotal_paise": b.subtotal_paise, "discount_paise": b.discount_paise, "discount_reason": b.discount_reason, "reward_id": b.reward_id,
         "tax_paise": b.tax_paise, "total_paise": b.total_paise, "issued_at": b.issued_at, "paid_at": b.paid_at,
         "balance_paise": b.total_paise - m["paid_paise"],
     } | m  # fmt: skip
@@ -204,12 +205,22 @@ async def _bill(conn, bill_id: uuid.UUID):
     return b
 
 
+async def lock_bill(conn, bill_id: uuid.UUID):
+    return await _bill(conn, bill_id)
+
+
 async def set_discount(conn, tid: uuid.UUID, bill_id: uuid.UUID, user_id: uuid.UUID, kind: str, value: int, reason: str) -> None:
     b = await _bill(conn, bill_id)
     m = await money_in(conn, bill_id)
     if b.status != "issued" or m["paid_paise"] or m["held_paise"]:
         raise ApiError(409, "bill_locked", "A discount can't change once a payment has been taken. Refund first, or void the bill.")
-    amount = discount_amount(b.subtotal_paise, kind, value)
+    if b.reward_id:
+        raise ApiError(409, "has_reward", "A member's reward is on this bill. Take the reward off first: discounts don't combine.")
+    await apply_discount(conn, tid, b, discount_amount(b.subtotal_paise, kind, value), reason, user_id)
+
+
+async def apply_discount(conn, tid: uuid.UUID, b, amount: int, reason: str, user_id: uuid.UUID | None) -> None:
+    """Re-spread a discount across the frozen bill lines (tax follows the discounted value). Callers check the bill is open."""
     c = compute(
         [{"name": ln["name"], "qty": ln["qty"], "unit_price_paise": ln["unit_price_paise"], "tax_bps": ln["tax_bps"],
           "modifiers": [{"name": n} for n in ln["modifiers"]]} for ln in b.lines],
@@ -221,11 +232,12 @@ async def set_discount(conn, tid: uuid.UUID, bill_id: uuid.UUID, user_id: uuid.U
             "total_paise = :tot where id = :b"
         ),
         {"l": json.dumps(c["lines"]), "d": c["discount_paise"], "r": reason if amount else "", "u": user_id if amount else None,
-         "tax": c["tax_paise"], "tot": c["total_paise"], "b": bill_id},
+         "tax": c["tax_paise"], "tot": c["total_paise"], "b": b.id},
     )  # fmt: skip
-    await audit(conn, tid, user_id, "bill.discount", str(bill_id), {"discount_paise": c["discount_paise"], "reason": reason})
+    await audit(conn, tid, user_id, "bill.discount", str(b.id), {"discount_paise": c["discount_paise"], "reason": reason})
     if c["total_paise"] == 0:
-        await conn.execute(text("update bills set status = 'paid', paid_at = now() where id = :b"), {"b": bill_id})
+        await conn.execute(text("update bills set status = 'paid', paid_at = now() where id = :b"), {"b": b.id})
+        await loyalty.on_paid(conn, tid, b.id)
     await emit(conn, tid, "bill", b.session_id)
 
 
@@ -236,6 +248,7 @@ async def void(conn, tid: uuid.UUID, bill_id: uuid.UUID, user_id: uuid.UUID, rea
         return
     if m["paid_paise"] or m["held_paise"]:
         raise ApiError(409, "bill_has_payments", "Refund the payments on this bill before voiding it.")
+    await loyalty.release(conn, tid, bill_id, user_id, voided=True)
     await conn.execute(
         text("update bills set status = 'void', void_at = now(), void_by = :u, void_reason = :r where id = :b"),
         {"u": user_id, "r": reason, "b": bill_id},
@@ -252,8 +265,10 @@ async def _settle(conn, tid: uuid.UUID, bill_id: uuid.UUID) -> None:
     paid = (await money_in(conn, bill_id))["paid_paise"]
     if paid >= b.total_paise and b.status != "paid":
         await conn.execute(text("update bills set status = 'paid', paid_at = now() where id = :b"), {"b": bill_id})
+        await loyalty.on_paid(conn, tid, bill_id)
     elif paid < b.total_paise and b.status == "paid":
         await conn.execute(text("update bills set status = 'issued', paid_at = null where id = :b"), {"b": bill_id})
+        await loyalty.on_reopened(conn, tid, bill_id)
     await emit(conn, tid, "bill", b.session_id)
 
 

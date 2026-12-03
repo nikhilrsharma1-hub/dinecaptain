@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 import { fmt, splitEqual } from "@/lib/money";
 import { clock } from "@/lib/time";
 import { Alert, Badge, Button, Field, Input, Segmented, type Tone } from "@/ui";
-import { api, ApiError, type Bill, type Desk, type PayMethod, type Payment, type TillShift } from "../api";
+import { api, ApiError, type Bill, type BillRewards, type Desk, type PayMethod, type Payment, type TillShift } from "../api";
 import { confirmAsk } from "../components/Confirm";
 import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
@@ -88,7 +88,8 @@ export function Billing() {
           <div ref={billRef} className="order-2 scroll-mt-20 self-start xl:order-none"><BillPanel label={row.label} bill={row.bill} can={desk.can}
             onIssue={() => void send(`/sessions/${row.id}/bill`, { method: "POST" }, "Bill issued")}
             onPay={() => setModal("pay")} onDiscount={() => setModal("discount")} onVoid={() => setModal("void")}
-            onRefund={(p) => setModal({ refund: p })} onCloseTable={() => void closeTable()} /></div>
+            onRefund={(p) => setModal({ refund: p })} onCloseTable={() => void closeTable()} />
+            <DeskRewards sessionId={row.id} bill={row.bill} onChanged={() => void live.reload()} /></div>
         )}
       </div>
 
@@ -108,16 +109,45 @@ export function Billing() {
   );
 }
 
+/** The member linked to this visit, and their rewards for this bill. Rewards replace a manual discount, never add to it. */
+function DeskRewards({ sessionId, bill, onChanged }: { sessionId: string; bill: Bill; onChanged: () => void }) {
+  const [r, setR] = useState<BillRewards | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void api<BillRewards>(`/sessions/${sessionId}/rewards`).then(setR).catch(() => setR(null)); }, [sessionId, bill.status, bill.reward_id, bill.discount_paise]);
+  if (!r?.member) return null;
+  const open = bill.status === "issued" && bill.paid_paise === 0 && bill.held_paise === 0;
+  const run = async (fn: () => Promise<BillRewards>, done: string) => {
+    setBusy(true);
+    try { setR(await fn()); onChanged(); toast(done); } catch (e) { toast(e instanceof ApiError ? e.message : "That didn't work.", "crit"); }
+    setBusy(false);
+  };
+  return (
+    <Panel className="mt-4" title={`Member: ${r.member.name}`} sub={`${r.member.points} points`}>
+      {r.rewards.length === 0 ? <p className="text-sm text-ink-2">No rewards to use.</p> : (
+        <ul className="grid gap-2 text-sm">{r.rewards.map((w) => (
+          <li key={w.id} className="flex items-center justify-between gap-3">
+            <span><b>{w.title}</b> <span className="text-ink-2">· use by {new Date(w.valid_until).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span></span>
+            {w.status === "reserved"
+              ? <Button size="sm" variant="ghost" disabled={busy || !open} onClick={() => void run(() => api<BillRewards>(`/bills/${bill.id}/reward`, { method: "DELETE" }), "Reward taken off")}>Take off</Button>
+              : <Button size="sm" variant="secondary" disabled={busy || !open || !!bill.reward_id || (bill.discount_paise > 0)} onClick={() => void run(() => api<BillRewards>(`/bills/${bill.id}/reward`, { body: { reward_id: w.id } }), "Reward applied")}>Apply</Button>}
+          </li>
+        ))}</ul>
+      )}
+      {!open && bill.status !== "paid" && <p className="mt-2 text-xs text-ink-2">Issue the bill first. Rewards can't change once a payment is taken.</p>}
+    </Panel>
+  );
+}
+
 function BillPanel({ label, bill, can, onIssue, onPay, onDiscount, onVoid, onRefund, onCloseTable }: {
   label: string; bill: Bill; can: Desk["can"]; onIssue: () => void; onPay: () => void; onDiscount: () => void; onVoid: () => void; onRefund: (p: Payment) => void; onCloseTable: () => void;
 }) {
   const untouched = bill.paid_paise === 0 && bill.held_paise === 0;
   return (
-    <Panel title={`Table ${label}`} sub={bill.invoice_number ? `Invoice ${bill.invoice_number} · issued ${clock(new Date(bill.issued_at!))}` : "Bill not issued yet. This is the running total."}
+    <Panel title={label.startsWith("Takeaway") ? label : `Table ${label}`} sub={bill.invoice_number ? `Invoice ${bill.invoice_number} · issued ${clock(new Date(bill.issued_at!))}` : "Bill not issued yet. This is the running total."}
       footer={<>
         {bill.id && <a href={`/receipt/${bill.id}`} target="_blank" rel="noreferrer"><Button variant="secondary" icon={<Printer size={16} aria-hidden />}>Print</Button></a>}
         {bill.status === "issued" && can.approve && untouched && <Button variant="secondary" onClick={onVoid}>Cancel bill</Button>}
-        {bill.status === "issued" && can.approve && untouched && <Button variant="secondary" onClick={onDiscount}>{bill.discount_paise ? "Change discount" : "Discount"}</Button>}
+        {bill.status === "issued" && can.approve && untouched && !bill.reward_id && <Button variant="secondary" onClick={onDiscount}>{bill.discount_paise ? "Change discount" : "Discount"}</Button>}
         {bill.status === "open" && <Button size="lg" disabled={bill.lines.length === 0} onClick={onIssue}>Issue bill</Button>}
         {bill.status === "issued" && can.pay && <Button size="lg" onClick={onPay}>Take payment</Button>}
         {bill.status === "paid" && <Button size="lg" variant="success" icon={<Check size={18} aria-hidden />} onClick={onCloseTable}>Close table</Button>}

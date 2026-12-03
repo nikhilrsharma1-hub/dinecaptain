@@ -6,7 +6,7 @@ import { fmt, splitEqual } from "@/lib/money";
 import { deriveBrand } from "@/lib/theme";
 import { clock } from "@/lib/time";
 import { Alert, Button, Spinner } from "@/ui";
-import { api, ApiError, type GuestState, type LiveMenu, type LiveMenuItem, type MemberConfig, type TaskKind } from "../api";
+import { api, ApiError, type BillRewards, type GuestState, type LiveMenu, type LiveMenuItem, type MemberConfig, type TaskKind } from "../api";
 import { Dialog } from "../components/Dialog";
 import { DietMark } from "../components/DietMark";
 import { Monogram } from "../components/Monogram";
@@ -450,6 +450,37 @@ function ServiceTab({ state, accept, onEnded }: { state: GuestState; accept: (s:
 }
 
 const TIPS = [0, 5, 10];
+/** The member's rewards for this bill: use one (once the bill is issued and before paying), or take it off. */
+function UseReward({ issued, onChanged }: { issued: boolean; onChanged: () => void }) {
+  const [r, setR] = useState<BillRewards | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { void api<BillRewards>("/guest/rewards").then(setR).catch(() => undefined); }, [issued]);
+  if (!r?.member || (r.rewards.length === 0 && !r.bill.reward_id)) return null;
+  const run = async (fn: () => Promise<BillRewards>) => {
+    setBusy(true); setProblem(null);
+    try { setR(await fn()); onChanged(); } catch (e) { setProblem(e instanceof ApiError ? e.message : "That didn't work."); }
+    setBusy(false);
+  };
+  return (
+    <section className="mt-5 rounded-2xl border border-brand/30 p-4" aria-label="Use a reward">
+      <p className="flex items-center gap-2 font-bold"><Gift size={17} className="text-brand" aria-hidden /> Use a reward</p>
+      {!issued && !r.bill.reward_id && <p className="mt-1 text-sm text-ink-2">Get the final bill first, then choose a reward here.</p>}
+      {problem && <Alert className="mt-2" tone="warn" title={problem} />}
+      <ul className="mt-2 grid gap-2">
+        {r.rewards.map((w) => (
+          <li key={w.id} className="flex items-center justify-between gap-3">
+            <span className="text-sm"><span className="block font-semibold">{w.title}</span><span className="text-xs text-ink-2">Use by {new Date(w.valid_until).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span></span>
+            {w.status === "reserved"
+              ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => api<BillRewards>("/guest/rewards", { method: "DELETE" }))}>Take off</Button>
+              : <Button size="sm" disabled={busy || !issued || !!r.bill.reward_id} onClick={() => void run(() => api<BillRewards>("/guest/rewards/apply", { body: { reward_id: w.id } }))} aria-label={`Use ${w.title}`}>Use</Button>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function BillTab({ state, accept }: { state: GuestState; accept: (s: GuestState) => void }) {
   const { flash, busy, send } = useRequest(accept);
   const bill = state.bill;
@@ -495,13 +526,14 @@ function BillTab({ state, accept }: { state: GuestState; accept: (s: GuestState)
       </ul>
       <dl className="mt-4 space-y-1.5 border-t pt-3 text-base text-ink-2">
         <div className="flex justify-between"><dt>Subtotal</dt><dd className="tnum">{fmt(bill.subtotal_paise)}</dd></div>
-        {bill.discount_paise > 0 && <div className="flex justify-between"><dt>Discount</dt><dd className="tnum">−{fmt(bill.discount_paise)}</dd></div>}
+        {bill.discount_paise > 0 && <div className="flex justify-between"><dt>{bill.discount_reason.startsWith("Reward:") ? bill.discount_reason : "Discount"}</dt><dd className="tnum">−{fmt(bill.discount_paise)}</dd></div>}
         <div className="flex justify-between"><dt>Taxes</dt><dd className="tnum">{fmt(bill.tax_paise)}</dd></div>
         <div className="flex justify-between pt-1 text-lg font-extrabold text-ink"><dt>{bill.status === "open" ? "Total so far" : "Total"}</dt><dd className="tnum">{fmt(bill.total_paise)}</dd></div>
         {bill.paid_paise > 0 && !paid && <div className="flex justify-between"><dt>Paid so far</dt><dd className="tnum">{fmt(bill.paid_paise)}</dd></div>}
         {bill.paid_paise > 0 && !paid && <div className="flex justify-between text-md font-bold text-ink"><dt>Left to pay</dt><dd className="tnum">{fmt(bill.balance_paise)}</dd></div>}
       </dl>
       {error && <Alert className="mt-4" title="Not done">{error}</Alert>}
+      {state.member_linked && bill.status !== "paid" && <UseReward issued={bill.status === "issued" && bill.paid_paise === 0 && bill.held_paise === 0} onChanged={() => void api<GuestState>("/guest/state").then(accept)} />}
 
       {bill.status === "open" && (
         <>

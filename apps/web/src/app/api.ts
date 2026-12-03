@@ -134,6 +134,7 @@ export interface Bill {
   subtotal_paise: number; discount_paise: number; discount_reason: string; tax_paise: number; total_paise: number;
   issued_at: string | null; paid_at: string | null; paid_paise: number; held_paise: number; balance_paise: number; payments: Payment[];
   online?: boolean;
+  reward_id?: string | null;
 }
 export interface Takings { by_method: Record<PayMethod, { amount_paise: number; tip_paise: number; count: number }>; sales_paise: number; tips_paise: number }
 export interface TillShift extends Takings {
@@ -256,3 +257,32 @@ export interface TakeawayOrder {
 }
 export interface TakeawayQueue { orders: TakeawayOrder[]; enabled: boolean; lead_minutes: number; now: string }
 export interface TakeawayPage { enabled: boolean; restaurant: { name: string; primary_color: string }; lead_minutes: number; menu?: LiveMenu }
+
+// --- Growth: offers and loyalty ---
+export type RewardType = "free_item" | "fixed_amount" | "percent" | "buy_x_get_y" | "bonus_points";
+export type Audience = "all" | "new" | "returning" | "inactive" | "birthday";
+export type OrderMode = "both" | "dine_in" | "takeaway";
+export interface OfferInput {
+  title: string; description: string; reward_type: RewardType; item_id: string | null; qty: number; amount_paise: number | null; percent_bps: number | null;
+  max_discount_paise: number | null; buy_qty: number | null; bonus_points: number | null; audience: Audience; modes: OrderMode; min_order_paise: number;
+  starts_at: string | null; ends_at: string | null; claim_mode: "instant" | "next_visit"; valid_days: number; per_customer_limit: number; total_limit: number | null;
+}
+export interface Offer extends OfferInput {
+  id: string; item_name: string | null; status: "draft" | "active" | "paused" | "expired" | "archived"; version: number; created_at: string;
+  issued: number; redeemed: number; outstanding: number;
+}
+export interface OffersData { offers: Offer[]; menu: { id: string; name: string; price_paise: number; category: string }[]; loyalty_enabled: boolean }
+export interface LoyaltyProgram { enabled: boolean; earn_mode: "spend" | "visit"; paise_per_point: number; points_per_visit: number; min_spend_paise: number; modes: OrderMode; expiry_days: number | null }
+export interface RewardDefinition { id: string; title: string; reward_type: "free_item" | "fixed_amount"; item_id: string | null; item_name: string | null; qty: number; amount_paise: number | null; points_cost: number; active: boolean }
+export interface LoyaltyData { program: LoyaltyProgram; rewards: RewardDefinition[]; stats: { given: number; used: number; members: number } }
+export interface HeldReward {
+  id: string; source: "offer" | "points"; title: string; points_cost: number; status: "available" | "reserved"; valid_from: string; valid_until: string; bill_id: string | null;
+  terms: { reward_type: RewardType; item_name: string | null; qty: number; amount_paise: number | null; percent_bps: number | null; min_order_paise: number; modes: OrderMode };
+}
+export interface MemberRewards {
+  program: LoyaltyProgram | null; points: number; rewards: HeldReward[];
+  offers: { id: string; title: string; description: string; reward_type: RewardType; claim_mode: "instant" | "next_visit"; valid_days: number; min_order_paise: number; modes: OrderMode; ends_at: string | null }[];
+  catalogue: { id: string; title: string; reward_type: string; item_name: string | null; qty: number; amount_paise: number | null; points_cost: number }[];
+  history: { kind: string; points: number; reason: string; created_at: string }[];
+}
+export interface BillRewards { member: { name: string; points: number } | null; rewards: HeldReward[]; bill: Bill }
