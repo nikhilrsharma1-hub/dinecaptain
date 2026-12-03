@@ -27,6 +27,20 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest -q
 
+  vision:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: services/vision } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { enable-cache: true }
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+      - name: Rule evaluation on scripted scenes
+        run: uv run python -m dcvision evaluate
+
   web:
     runs-on: ubuntu-latest
     services:
@@ -46,6 +60,8 @@ jobs:
         with: { enable-cache: true }
       - run: uv sync --frozen
         working-directory: services/api
+      - run: uv sync --frozen   # the camera test runs the real vision worker on a drawn clip
+        working-directory: services/vision
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test

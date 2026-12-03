@@ -25,4 +25,6 @@ export const STEP_LINK: Record<string, string> = {
   staff: "/app/staff",
   menu: "/app/menu",
   kitchen: "/app/menu?tab=stations",
+  cameras: "/app/cameras",
+  mapping: "/app/cameras",
 };

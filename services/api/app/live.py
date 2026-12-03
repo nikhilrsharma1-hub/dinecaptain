@@ -370,6 +370,7 @@ async def create_task(
     session_id: uuid.UUID | None = None,
     order_id: uuid.UUID | None = None,
     note: str = "",
+    confidence: float | None = None,
 ) -> tuple[uuid.UUID, bool]:
     """Create a task and send it to the section's primary waiter. Returns (task id, created?).
 
@@ -381,12 +382,12 @@ async def create_task(
         await conn.execute(
             text(
                 "insert into tasks (tenant_id, outlet_id, table_id, session_id, order_id, kind, source, note, primary_user, backup_user, "
-                "captain_user, notify_users) values (:t, :o, :tb, :s, :ord, :k, :src, :n, :p, :b, :c, :notify) "
+                "captain_user, notify_users, confidence) values (:t, :o, :tb, :s, :ord, :k, :src, :n, :p, :b, :c, :notify, :conf) "
                 "on conflict (session_id, kind) where status in ('open', 'acked') and source = 'guest' do nothing returning id"
             ),
             {
                 "t": tid, "o": outlet_id, "tb": table_id, "s": session_id, "ord": order_id, "k": kind, "src": source, "n": note,
-                "p": primary, "b": duty.get("backup"), "c": duty.get("captain"), "notify": [primary] if primary else [],
+                "p": primary, "b": duty.get("backup"), "c": duty.get("captain"), "notify": [primary] if primary else [], "conf": confidence,
             },
         )
     ).scalar()  # fmt: skip

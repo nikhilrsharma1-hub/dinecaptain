@@ -11,6 +11,7 @@ import { DietMark } from "../components/DietMark";
 export interface CartLine { key: string; item_id: string; qty: number; option_ids: string[]; note: string }
 
 export const TASK_LABEL: Record<TaskKind, string> = {
+  greet: "Guests seated, not greeted",
   call_waiter: "Call waiter", water: "Water", bill: "Bill requested", serve: "Food ready to serve", clean: "Reset table", other: "Guest request",
 };
 export const ITEM_STATUS = { queued: "Received", preparing: "Preparing", ready: "Ready", served: "Served", cancelled: "Cancelled" } as const;

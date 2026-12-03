@@ -9,7 +9,7 @@ async def test_branding_and_onboarding(client):
     assert bad.status_code == 422 and "primary_color" in bad.json()["error"]["fields"]
     ob = (await client.patch("/api/v1/onboarding/brand", json={"status": "done"})).json()
     assert next(s for s in ob["steps"] if s["step"] == "brand")["status"] == "done" and ob["done"] == 1
-    assert (await client.patch("/api/v1/onboarding/cameras", json={"status": "done"})).status_code == 409
+    assert (await client.patch("/api/v1/onboarding/applications", json={"status": "done"})).status_code == 409
     assert (await client.patch("/api/v1/onboarding/cameras", json={"status": "skipped"})).status_code == 200
     assert (await client.patch("/api/v1/onboarding/nope", json={"status": "done"})).status_code == 404
 

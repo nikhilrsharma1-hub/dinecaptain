@@ -1,8 +1,11 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Development-only placeholder. Staging and production refuse to start with it.
+DEV_CAMERA_KEY = "ZGV2LW9ubHktY2FtZXJhLWtleS1kby1ub3QtdXNlISE="  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -39,7 +42,16 @@ class Settings(BaseSettings):
     # A real provider is added once the restaurant's merchant account exists.
     payment_provider: Literal["none", "sandbox"] = "sandbox"
     payment_webhook_secret: str = "dev-only-sandbox-secret"  # noqa: S105 - placeholder for the test gateway; set a real one per environment
+    # Encrypts camera stream addresses (they can contain a camera's username and password).
+    # A Fernet key: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    camera_secret_key: str = DEV_CAMERA_KEY
     cors_origins: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _real_secrets_outside_dev(self):
+        if self.is_prod and self.camera_secret_key == DEV_CAMERA_KEY:
+            raise ValueError("Set DC_CAMERA_SECRET_KEY to a real Fernet key outside development.")
+        return self
 
     @property
     def online_payments(self) -> bool:

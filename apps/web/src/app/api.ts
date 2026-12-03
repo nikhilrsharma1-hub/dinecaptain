@@ -154,7 +154,7 @@ export type Level = "critical" | "attention" | "normal";
 export interface OperatorLine { level: Level; text: string; source: string; link: string | null }
 export interface Briefing { headline: string; lines: OperatorLine[]; generated_at: string; now: string }
 export interface Timeline { events: { at: string; level: Level; text: string }[]; now: string }
-export type TaskKind = "call_waiter" | "water" | "bill" | "serve" | "clean" | "other";
+export type TaskKind = "call_waiter" | "water" | "bill" | "serve" | "clean" | "other" | "greet";
 export interface GuestState {
   restaurant: { name: string; primary_color: string };
   table: { label: string; section: string };
@@ -165,12 +165,14 @@ export interface GuestState {
 }
 export interface LiveTask {
   id: string; table_id: string; table_label: string; session_id: string | null; order_id: string | null; kind: TaskKind;
-  source: "guest" | "kitchen" | "staff" | "system"; note: string; status: "open" | "acked"; escalation_level: number;
+  source: "guest" | "kitchen" | "staff" | "system" | "camera"; confidence: number | null; note: string; status: "open" | "acked"; escalation_level: number;
   created_at: string; acked_at: string | null; acked_by: string | null; acked_by_name: string; mine: boolean;
 }
 export type TableState = "free" | "seated" | "ordered" | "attention" | "cleaning";
 export interface BoardTable extends DiningTable {
   state: TableState; level: number;
+  /** What a camera currently sees at this table. Null when no camera covers it. An estimate, never the table's real state. */
+  vision: null | { camera: string; state: "occupied" | "vacant" | "unknown"; guest_count: number; since: string | null; reason: string; looks_empty: boolean };
   session: null | { id: string; opened_at: string; orders: LiveOrder[]; bill: Bill };
 }
 export interface Board { sections: { id: string; name: string }[]; tables: BoardTable[]; tasks: LiveTask[]; now: string }
@@ -183,3 +185,21 @@ export interface KdsTicket {
   status: "new" | "preparing" | "ready"; prep_minutes: number; items: KdsItem[];
 }
 export interface Kds { stations: { id: string; name: string; open: number }[]; unassigned: number; open: number; tickets: KdsTicket[]; now: string }
+
+export type CameraStatus = "off" | "waiting" | "offline" | "ok" | "degraded" | "frozen" | "dark" | "unreachable";
+export type VisionModule = "occupancy" | "raised_hand";
+export type Polygon = [number, number][];
+export interface Camera {
+  id: string; name: string; section_id: string | null; source_kind: "rtsp" | "fixture"; network: "internet" | "onsite"; stream_label: string;
+  enabled: boolean; modules: VisionModule[]; status: CameraStatus; health_detail: string; last_heartbeat_at: string | null; last_frame_at: string | null;
+  fps: number | null; width: number | null; height: number | null; has_snapshot: boolean; snapshot_at: string | null; snapshot_requested_at: string | null;
+  mapping_version: number; mapping_checked_at: string | null;
+  zones: { table_id: string; polygon: Polygon }[];
+  seen: { table_id: string; state: "occupied" | "vacant"; guest_count: number; confidence: number; observed_at: string }[];
+}
+export interface CamerasData {
+  cameras: Camera[]; tables: { id: string; label: string; section_id: string; seats: number }[]; sections: { id: string; name: string }[];
+  workers: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean }[];
+  recent: { id: string; kind: VisionModule; confidence: number; outcome: string; observed_at: string; state: string | null; table_label: string | null; camera: string }[];
+  can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; now: string;
+}

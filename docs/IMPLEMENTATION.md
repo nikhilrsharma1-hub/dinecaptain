@@ -91,3 +91,26 @@ Known limits, on purpose for now:
 - Receipts print through the browser. Direct thermal printer support (ESC/POS) is planned with the expansion phase.
 - E-Operator reads app records only. Camera signals join in phase 5.
 - The rules for what E-Operator flags (targets, thresholds) are fixed in code. An editor for house rules is planned with the expansion phase.
+
+## Phase 5: cameras (done, not yet proven on real cameras)
+
+- [x] Migration 0005: vision workers, cameras, table areas, camera events and the latest reading per table. RLS on every table.
+- [x] Camera registry at `/app/cameras`. Stream addresses are checked before saving (RTSP only; loopback, link-local, cloud metadata and other internal addresses refused; private addresses only for an on-site worker), stored encrypted, and never sent back to a browser.
+- [x] Vision worker (`services/vision`, a separate program): pulls its cameras, reads them, and sends only structured readings (table, kind, confidence, time). No video passes through the API. It only makes outbound calls, so it can run on a small computer inside the restaurant with nothing opened to the internet. Each worker signs in with its own revocable token, shown once and stored as a hash.
+- [x] Table areas at `/app/cameras/<camera>`: a manager asks for a still picture, marks where each table's guests sit, checks the areas against what the camera reports, and confirms. Until then readings are recorded but nothing is sent to staff. Changing an area pauses the camera until it is confirmed again. A table belongs to one camera.
+- [x] Rules: a raised hand held for most of two seconds, at 60% confidence or more, becomes a "call waiter" task marked as coming from a camera, with its confidence. Guests seated for 45 seconds at a table nobody has opened become a "greet" task. Both are de-duplicated against open tasks and cooled down. Late or future-dated readings are dropped.
+- [x] Cameras never open, close or bill a table. A paid table the camera has seen empty for three minutes is offered to staff as "looks empty", and a person closes it.
+- [x] Camera health: live, slow, frozen picture, black picture, can't connect, offline. A silent camera makes its tables "unknown", never "empty".
+- [x] Privacy: no faces, no identity, no recordings. One still picture per camera is kept, only when a manager asks for it, and is replaced by the next.
+- [x] E-Operator reports camera problems and uses camera wording ("the camera saw what looks like…").
+- [x] Tests: 8 API tests (address validation, token handling, isolation, rules, dedupe, staleness), 18 worker tests (tracking, seating, raised hand, health, reconnect, replay end to end), and a browser test that runs the real worker on a drawn clip from "add camera" through to the task on the waiter's phone, with axe checks.
+
+Known limits, stated plainly:
+
+- **Detection has not been tested on real footage or a real camera.** The table and raised-hand rules are measured on scripted scenes (see `docs/VISION_EVAL.md`), which test the logic, not a pose model's accuracy in a real dining room. Treat the feature as a pilot until it has been measured on recorded footage from the actual restaurant.
+- The pose model adapter (`--detector onnx`) is experimental: it was written against the published RTMPose/RTMO output format but could not be run here, because model downloads were not reachable from the build environment.
+- Reading RTSP uses OpenCV and is unit-tested only with files. Reconnect, codecs and recorder quirks need a real camera.
+- No live video in the browser; a still picture on request is used for drawing areas. Live view (MediaMTX/WebRTC) is left for the deployment phase.
+- Tracking is a simple overlap tracker, enough for seated people. Crowded aisles may need ByteTrack.
+- Thresholds are fixed in code and will need tuning per site and camera angle.
+- Restaurants are responsible for CCTV signage and consent under local law; the product should show a notice to that effect before go-live.

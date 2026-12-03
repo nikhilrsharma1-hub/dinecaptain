@@ -3,6 +3,8 @@ import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation, use
 import { Button, Logo, Spinner } from "@/ui";
 import { AppLayout } from "./components/AppLayout";
 import { Billing } from "./live/Billing";
+import { CameraAreas } from "./live/CameraAreas";
+import { Cameras } from "./live/Cameras";
 import { GuestApp } from "./live/GuestApp";
 import { Kitchen } from "./live/Kitchen";
 import { LiveFloor } from "./live/LiveFloor";
@@ -123,6 +125,8 @@ const router = createBrowserRouter([
           ] },
           { path: "menu", element: <Menu /> },
           { path: "live", element: <RequireWorkspace only="leads"><LiveFloor /></RequireWorkspace> },
+          { path: "cameras", element: <RequireWorkspace only="leads"><Cameras /></RequireWorkspace> },
+          { path: "cameras/:cameraId", element: <RequireWorkspace only="leads"><CameraAreas /></RequireWorkspace> },
           { path: "operator", element: <RequireWorkspace only="leads"><Operator /></RequireWorkspace> },
           { path: "billing", element: <RequireWorkspace only="desk"><Billing /></RequireWorkspace> },
         ],
