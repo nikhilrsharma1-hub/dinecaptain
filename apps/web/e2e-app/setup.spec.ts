@@ -20,7 +20,10 @@ test("owner builds the floor plan, menu, stations and a shift, all saved for rea
   await axe(page, "floor");
 
   // Move a table with the keyboard and edit it; both must survive a reload.
-  const before = await t2.boundingBox();
+  // Measured against a table that stays put, so page scrolling after the reload can't skew it.
+  const anchor = page.getByRole("button", { name: "Table T01, 4 seats" });
+  const gap = async (el: typeof t2) => (await el.boundingBox())!.y - (await anchor.boundingBox())!.y;
+  const before = await gap(t2);
   await t2.focus();
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("Enter");
@@ -32,7 +35,7 @@ test("owner builds the floor plan, menu, stations and a shift, all saved for rea
   await page.reload();
   const moved = page.getByRole("button", { name: "Table Window, 5 seats" });
   await expect(moved).toBeVisible();
-  expect((await moved.boundingBox())!.y).toBeGreaterThan(before!.y + 20);
+  expect(await gap(moved)).toBeGreaterThan(before + 20);
 
   if (desktop) {
     // Drag with the mouse.
