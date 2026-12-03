@@ -118,6 +118,8 @@ async def test_rules_and_roles(client, zone):
     included = next(d for d in (await client.get("/api/v1/domains")).json()["domains"] if d["kind"] == "default")
     assert (await client.delete(f"/api/v1/domains/{included['id']}")).status_code == 404
     assert await live(client, "nobody.example.org") == 403
+    assert await live(client, "app.test") == 200  # the platform's own address (DC_PUBLIC_APP_URL in tests)
+    assert await live(client, "evil.app.test") == 403
 
 
 async def test_off_until_an_edge_is_configured(client):

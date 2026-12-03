@@ -29,7 +29,9 @@ jobs:
       - name: Backup and restore drill (encrypted backup of the test database, restored and checked)
         working-directory: .
         run: |
-          sudo apt-get install -y -qq age >/dev/null
+          # Client tools must match the server's version (16): a newer pg_restore sends settings 16 doesn't know.
+          sudo apt-get install -y -qq age postgresql-client-16 >/dev/null
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
           age-keygen -o "$RUNNER_TEMP/backup-key.txt"
           export BACKUP_AGE_RECIPIENT="$(grep -o 'age1.*' "$RUNNER_TEMP/backup-key.txt" | head -1)" BACKUP_AGE_IDENTITY="$RUNNER_TEMP/backup-key.txt"
           export BACKUP_PG_URL=postgresql://postgres:postgres@localhost:5432 DB_NAME=dinecaptain_test BACKUP_DIR="$RUNNER_TEMP/backups"
@@ -103,6 +105,7 @@ jobs:
             echo "BASE_DOMAIN=dinecaptain.localhost"
             echo "EDGE_HOSTNAME=edge.dinecaptain.localhost"
             echo "ACME_EMAIL=ci@example.com"
+            echo "CADDY_GLOBAL_EXTRA=local_certs"
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             echo "DC_APP_PASSWORD=$(openssl rand -hex 24)"
             echo "DC_CAMERA_SECRET_KEY=$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"

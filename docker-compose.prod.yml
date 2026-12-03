@@ -71,6 +71,7 @@ services:
     environment:
       APP_HOST: ${APP_HOST}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+      CADDY_GLOBAL_EXTRA: ${CADDY_GLOBAL_EXTRA:-}
     depends_on:
       api: { condition: service_healthy }
     ports:
