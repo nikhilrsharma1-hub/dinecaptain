@@ -1,0 +1,25 @@
+# A stand-in for a shared proxy ("edge") that already holds ports 80/443, used by CI to test
+# docker-compose.edge.yml the way a shared server runs it. Test certificates only.
+{
+	local_certs
+	on_demand_tls {
+		ask http://dinecaptain-web:8081/api/internal/tls-ask
+	}
+}
+
+# Stands for another project's site on the same proxy: it must keep working.
+other.localhost {
+	respond "other site" 200
+}
+
+localhost {
+	reverse_proxy dinecaptain-web:80
+}
+
+# Restaurant addresses and custom domains: a certificate only after DineCaptain says the name is live.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy dinecaptain-web:80
+}

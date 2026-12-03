@@ -1,0 +1,36 @@
+# Behind a shared proxy: another Caddy (the "edge") holds ports 80/443, issues the certificates and forwards
+# DineCaptain's hostnames here over a private Docker network. Used with docker-compose.edge.yml.
+#
+# The edge must:
+#   - forward the platform address, every restaurant address and verified custom domains to <alias>:80,
+#     keeping the Host header (Caddy's reverse_proxy does by default);
+#   - ask http://<alias>:8081/api/internal/tls-ask?domain=... before issuing an on-demand certificate.
+# An example edge site file is in docs/DEPLOY.md ("If the server already hosts other sites").
+{
+	# The edge does HTTPS. This server only speaks plain HTTP inside the private network.
+	auto_https off
+	servers {
+		# Keep the guest's real address that the edge puts in X-Forwarded-For. Only proxies on private
+		# networks are believed; a header sent from the internet never reaches here unchanged, because the
+		# edge replaces it. Without this every guest looks like the edge and per-address limits lock out
+		# whole restaurants.
+		trusted_proxies static private_ranges
+	}
+}
+
+# The app: platform address, restaurant addresses and custom domains all arrive on one port.
+:80 {
+	import common.caddy
+	header Strict-Transport-Security "max-age=31536000"
+}
+
+# For the edge only: may a certificate be issued for this hostname? Nothing else is served on this port,
+# and it is never published on the host.
+:8081 {
+	handle /api/internal/tls-ask {
+		reverse_proxy {$API_UPSTREAM:api:8000}
+	}
+	handle {
+		respond 404
+	}
+}

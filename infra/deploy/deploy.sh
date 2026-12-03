@@ -13,7 +13,8 @@ set -a; . "$ENV_FILE"; set +a
 STATE=infra/deploy/.release
 PREVIOUS="$(cat "$STATE" 2>/dev/null || true)"
 export RELEASE="${RELEASE:-$(git rev-parse --short=12 HEAD)}"
-dc() { docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" "$@"; }
+# COMPOSE_OVERRIDE (in the settings file) adds a second compose file, e.g. docker-compose.edge.yml behind a shared proxy.
+dc() { docker compose -f docker-compose.prod.yml ${COMPOSE_OVERRIDE:+-f "$COMPOSE_OVERRIDE"} --env-file "$ENV_FILE" "$@"; }
 say() { printf '\n== %s\n' "$*"; }
 
 say "Checking settings"
@@ -41,13 +42,23 @@ if ! dc up -d --wait --wait-timeout 180 db api web; then
   exit 1
 fi
 
-say "Checking it answers on https://$APP_HOST"
 ok=0
-for _ in $(seq 1 30); do
-  if curl -fsS --max-time 5 --resolve "$APP_HOST:${HTTPS_PORT:-443}:127.0.0.1" "https://$APP_HOST:${HTTPS_PORT:-443}/api/health" >/dev/null 2>&1; then ok=1; break; fi
-  sleep 4
-done
-if [ "$ok" = 1 ]; then echo "healthy"; else echo "WARNING: not answering over HTTPS yet. If this is the first start, the certificate can take a minute; check: docker compose -f docker-compose.prod.yml logs web"; fi
+if [ -n "${COMPOSE_OVERRIDE:-}" ]; then
+  # Behind a shared proxy nothing listens on this server's ports: ask the web container itself.
+  say "Checking it answers inside the stack (the shared proxy handles HTTPS)"
+  for _ in $(seq 1 30); do
+    if dc exec -T web wget -q -O /dev/null --header "Host: $APP_HOST" http://127.0.0.1:80/api/health 2>/dev/null; then ok=1; break; fi
+    sleep 4
+  done
+  if [ "$ok" = 1 ]; then echo "healthy"; else echo "WARNING: the web container is not answering. Check: docker compose logs web api"; fi
+else
+  say "Checking it answers on https://$APP_HOST"
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 5 --resolve "$APP_HOST:${HTTPS_PORT:-443}:127.0.0.1" "https://$APP_HOST:${HTTPS_PORT:-443}/api/health" >/dev/null 2>&1; then ok=1; break; fi
+    sleep 4
+  done
+  if [ "$ok" = 1 ]; then echo "healthy"; else echo "WARNING: not answering over HTTPS yet. If this is the first start, the certificate can take a minute; check: docker compose -f docker-compose.prod.yml logs web"; fi
+fi
 
 echo "$RELEASE" > "$STATE"
 [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$RELEASE" ] || echo "$PREVIOUS" > "$STATE.previous"
