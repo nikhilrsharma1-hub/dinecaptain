@@ -140,6 +140,7 @@ jobs:
             echo "APP_HOST=localhost"
             echo "BASE_DOMAIN=dinecaptain.localhost"
             echo "EDGE_HOSTNAME=edge.dinecaptain.localhost"
+            echo "EDGE_IPS='[\"203.0.113.10\"]'"
             echo "ACME_EMAIL=ci@example.com"
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             echo "DC_APP_PASSWORD=$(openssl rand -hex 24)"
@@ -149,7 +150,8 @@ jobs:
             echo "EDGE_ALIAS=dinecaptain-web"
           } > infra/deploy/.env
           chmod 600 infra/deploy/.env
-      - run: docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env up --build -d --wait --wait-timeout 240 db api web
+      # Start it the way deploy.sh does: the settings file is read by the shell first, then by compose.
+      - run: set -a && . infra/deploy/.env && set +a && docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env up --build -d --wait --wait-timeout 240 db api web
       - name: No ports published by DineCaptain
         run: |
           test -z "$(docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env ps --format '{{.Publishers}}' | grep -E '0\.0\.0\.0|::' || true)"
