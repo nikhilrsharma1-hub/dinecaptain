@@ -2,10 +2,13 @@ import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation, useRouteError } from "react-router";
 import { Button, Logo, Spinner } from "@/ui";
 import { AppLayout } from "./components/AppLayout";
+import { ConfirmHost } from "./components/Confirm";
 import { Toasts } from "./components/Toasts";
 import { Choose } from "./routes/Choose";
+import { Floor } from "./routes/Floor";
 import { Join } from "./routes/Join";
 import { Login } from "./routes/Login";
+import { Menu } from "./routes/Menu";
 import { Overview } from "./routes/Overview";
 import { ForgotPassword, ResetPassword } from "./routes/Recover";
 import { Settings } from "./routes/Settings";
@@ -32,6 +35,7 @@ function Root() {
   return (
     <>
       {status === "loading" ? <Splash /> : <Outlet />}
+      <ConfirmHost />
       <Toasts />
     </>
   );
@@ -101,7 +105,9 @@ const router = createBrowserRouter([
             { path: "setup/profile", element: <SetupProfile /> },
             { path: "setup/brand", element: <SetupBrand /> },
             { path: "staff", element: <Staff /> },
+            { path: "floor", element: <Floor /> },
           ] },
+          { path: "menu", element: <Menu /> },
         ],
       },
       { path: "prototype", element: <Suspense fallback={<Splash />}><Prototype /></Suspense> },

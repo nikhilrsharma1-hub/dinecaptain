@@ -128,3 +128,136 @@ class AcceptInviteIn(In):
 class MemberPatch(In):
     role: InviteRole | None = None
     status: Literal["active", "disabled"] | None = None
+
+
+# ---------- phase 2: floor, menu, shifts ----------
+class SectionIn(In):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class TableBulkIn(In):
+    section_id: uuid.UUID
+    count: int = Field(ge=1, le=60)
+    prefix: str = Field(default="T", max_length=6)
+    start: int = Field(default=1, ge=0, le=999)
+    seats: int = Field(default=4, ge=1, le=40)
+    shape: Literal["square", "round", "rect"] = "square"
+
+
+class TablePatch(In):
+    label: str | None = Field(default=None, min_length=1, max_length=12)
+    seats: int | None = Field(default=None, ge=1, le=40)
+    shape: Literal["square", "round", "rect"] | None = None
+    section_id: uuid.UUID | None = None
+    rotation: int | None = Field(default=None, ge=0, le=359)
+    active: bool | None = None
+
+
+class TablePos(In):
+    id: uuid.UUID
+    x: int = Field(ge=0, le=1200)
+    y: int = Field(ge=0, le=800)
+    w: int = Field(ge=48, le=400)
+    h: int = Field(ge=48, le=400)
+    rotation: int = Field(default=0, ge=0, le=359)
+
+
+class LayoutIn(In):
+    tables: list[TablePos] = Field(max_length=300)
+
+
+class StationIn(In):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class CategoryIn(In):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class ReorderIn(In):
+    ids: list[uuid.UUID] = Field(max_length=500)
+
+
+class ModifierOptionIn(In):
+    name: str = Field(min_length=1, max_length=60)
+    price_delta_paise: int = Field(default=0, ge=0, le=10_000_000)
+
+
+class ModifierGroupIn(In):
+    name: str = Field(min_length=1, max_length=60)
+    min_select: int = Field(default=0, ge=0, le=20)
+    max_select: int = Field(default=1, ge=1, le=20)
+    options: list[ModifierOptionIn] = Field(min_length=1, max_length=30)
+
+    @field_validator("max_select")
+    @classmethod
+    def _range(cls, v: int, info):
+        if v < info.data.get("min_select", 0):
+            raise ValueError("Maximum can't be less than the minimum.")
+        return v
+
+
+Diet = Literal["veg", "egg", "nonveg"]
+ALLERGENS = {"gluten", "dairy", "nuts", "peanuts", "soy", "egg", "fish", "shellfish", "sesame", "mustard"}
+
+
+class ItemIn(In):
+    category_id: uuid.UUID
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    price_paise: int = Field(ge=0, le=100_000_000)
+    tax_bps: int = Field(default=500, ge=0, le=2800)
+    diet: Diet = "veg"
+    allergens: list[str] = Field(default_factory=list, max_length=10)
+    station_id: uuid.UUID | None = None
+    prep_minutes: int = Field(default=15, ge=1, le=180)
+    available: bool = True
+    modifier_groups: list[ModifierGroupIn] = Field(default_factory=list, max_length=10)
+
+    @field_validator("allergens")
+    @classmethod
+    def _allergens(cls, v: list[str]) -> list[str]:
+        bad = [a for a in v if a not in ALLERGENS]
+        if bad:
+            raise ValueError(f"Unknown allergen: {bad[0]}")
+        return sorted(set(v))
+
+
+class AvailabilityIn(In):
+    available: bool
+
+
+class ImportRow(In):
+    category: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    price_paise: int = Field(ge=0, le=100_000_000)
+    diet: Diet = "veg"
+
+
+class MenuImportIn(In):
+    rows: list[ImportRow] = Field(min_length=1, max_length=500)
+
+
+class ShiftIn(In):
+    name: str = Field(min_length=1, max_length=40)
+    start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    days: list[int] = Field(min_length=1, max_length=7)
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[int]) -> list[int]:
+        if any(d < 0 or d > 6 for d in v):
+            raise ValueError("Days are 0 (Monday) to 6 (Sunday).")
+        return sorted(set(v))
+
+
+class AssignmentIn(In):
+    section_id: uuid.UUID
+    duty: Literal["primary", "backup", "captain"]
+    user_id: uuid.UUID | None
+
+
+class AssignmentsIn(In):
+    assignments: list[AssignmentIn] = Field(max_length=300)

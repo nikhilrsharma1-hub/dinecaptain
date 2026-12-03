@@ -32,7 +32,7 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
-ignore = ["S101", "S105", "S106", "B008"]
+ignore = ["S101", "S105", "S106", "B008", "E501"]  # long SQL strings are fine; the formatter wraps code
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

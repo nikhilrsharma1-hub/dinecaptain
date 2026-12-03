@@ -3,12 +3,12 @@ import { Building2, Cctv, ChefHat, ClipboardCheck, LayoutGrid, Link2, Map, Palet
 export const STEPS: Record<string, { label: string; body: string; icon: typeof Building2; phase?: number }> = {
   profile: { label: "Restaurant profile", body: "Name, type, outlet address and time zone.", icon: Building2 },
   brand: { label: "Brand and look", body: "Your colour and type on the guest app and receipts.", icon: Palette },
-  floors: { label: "Floors and tables", body: "Draw your floor plan and number the tables.", icon: LayoutGrid, phase: 2 },
+  floors: { label: "Floors and tables", body: "Draw your floor plan and number the tables.", icon: LayoutGrid },
   cameras: { label: "Cameras", body: "Connect the CCTV you already have.", icon: Cctv, phase: 5 },
   mapping: { label: "Camera to table mapping", body: "Tell each camera which tables it watches.", icon: Map, phase: 5 },
-  staff: { label: "Invite your team", body: "Managers, captains, waiters, chefs and cashiers.", icon: Users },
-  menu: { label: "Menu", body: "Dishes, prices, veg marks and modifiers.", icon: UtensilsCrossed, phase: 2 },
-  kitchen: { label: "Kitchen stations", body: "Route dishes to the right station display.", icon: ChefHat, phase: 3 },
+  staff: { label: "Invite your team", body: "Invite staff, set shifts and who covers each section.", icon: Users },
+  menu: { label: "Menu", body: "Dishes, prices, veg marks and modifiers.", icon: UtensilsCrossed },
+  kitchen: { label: "Kitchen stations", body: "Route dishes to the right station display.", icon: ChefHat },
   billing: { label: "Billing and GST", body: "GSTIN, taxes, service charge and receipts.", icon: Receipt, phase: 4 },
   applications: { label: "Apps and payments", body: "UPI, card terminals and delivery partners.", icon: Plug, phase: 6 },
   eoperator: { label: "E-Operator", body: "What the AI operator watches and who it alerts.", icon: Sparkles, phase: 3 },
@@ -16,3 +16,13 @@ export const STEPS: Record<string, { label: string; body: string; icon: typeof B
 };
 export const STEP_ICON_DONE = ClipboardCheck;
 export const STEP_ICON_LINK = Link2;
+
+/** Where each available step is done. */
+export const STEP_LINK: Record<string, string> = {
+  profile: "/app/setup/profile",
+  brand: "/app/setup/brand",
+  floors: "/app/floor",
+  staff: "/app/staff",
+  menu: "/app/menu",
+  kitchen: "/app/menu?tab=stations",
+};

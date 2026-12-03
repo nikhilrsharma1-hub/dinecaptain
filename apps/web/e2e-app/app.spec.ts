@@ -1,30 +1,10 @@
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
-
-const PASSWORD = "Tandoor-Nights-42";
-const uid = () => Math.random().toString(36).slice(2, 8);
-
-async function axe(page: Page, label: string) {
-  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  expect(r.violations.map((v) => `${label}: ${v.id} ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
-}
+import { axe, PASSWORD, signUp, uid } from "./helpers";
 
 async function lastMailLink(request: APIRequestContext, to: string, path: string) {
   const mails = await (await request.get(`/api/v1/dev/outbox?to=${encodeURIComponent(to)}`)).json();
   const m = (mails[0].body_text as string).match(new RegExp(`(/${path}#token=[\\w-]+)`));
   return m![1];
-}
-
-async function signUp(page: Page, name: string, email: string, restaurant: string) {
-  await page.goto("/signup");
-  await page.getByLabel("Your full name").fill(name);
-  await page.getByLabel("Work email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel("Restaurant name").fill(restaurant);
-  await page.getByLabel(/I agree/).check();
-  await page.getByRole("button", { name: "Create restaurant" }).click();
-  await expect(page).toHaveURL(/\/app\/setup$/);
 }
 
 test("owner signs up, sets up, invites a captain who joins; password reset works", async ({ page, browser, request }) => {
@@ -51,6 +31,9 @@ test("owner signs up, sets up, invites a captain who joins; password reset works
   await page.getByRole("button", { name: "Use colour #b4462b" }).click();
   await axe(page, "brand");
   await page.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page).toHaveURL(/\/app\/floor$/); // the next open step
+  await page.getByRole("link", { name: "Staff" }).or(page.getByRole("button", { name: "Open menu" })).first().click();
+  if (!page.url().endsWith("/app/staff")) await page.getByRole("link", { name: "Staff" }).click();
   await expect(page).toHaveURL(/\/app\/staff$/);
 
   const captain = `captain.${tag}@example.com`;
@@ -79,7 +62,7 @@ test("owner signs up, sets up, invites a captain who joins; password reset works
 
   await page.reload();
   await expect(page.getByText("Ravi Kumar")).toBeVisible();
-  await page.getByRole("button", { name: "Mark done" }).click();
+  await page.getByRole("button", { name: "Mark step done" }).click();
 
   await page.goto("/app");
   await expect(page.getByText("3/12")).toBeVisible();

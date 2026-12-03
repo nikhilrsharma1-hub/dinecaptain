@@ -31,7 +31,8 @@ export function Signup() {
   const create = f.submit(
     async (v) => {
       const me = await api<Me>("/auth/signup", {
-        body: { ...v, slug: slug || null, restaurant_type: v.restaurant_type || null },
+        // An address the person typed is used as is; an auto-suggested one may get a number added if it is taken.
+        body: { ...v, slug: slugTouched ? slug || null : null, restaurant_type: v.restaurant_type || null },
       }).catch((e) => {
         if (["full_name", "email", "password"].some((k) => k in (e.fields ?? {}))) setStep(1);
         throw e;
