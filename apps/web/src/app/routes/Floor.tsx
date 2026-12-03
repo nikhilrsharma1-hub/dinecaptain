@@ -32,8 +32,13 @@ export function Floor() {
   const sel = tables.find((t) => t.id === selected) ?? null;
   const seats = tables.reduce((n, t) => n + t.seats, 0);
 
-  const apply = (d: FloorData) => floor.setData(d);
-  const pending = useRef<Map<string, DiningTable>>(new Map());
+  type Shape = Pick<DiningTable, "id" | "x" | "y" | "w" | "h" | "rotation">;
+  const shape = ({ id, x, y, w, h, rotation }: DiningTable): Shape => ({ id, x, y, w, h, rotation });
+  /** Moves waiting to be sent, and moves not yet confirmed by the server (waiting or on their way). */
+  const pending = useRef<Map<string, Shape>>(new Map());
+  const unsaved = useRef<Map<string, Shape>>(new Map());
+  /** A reply to another edit can arrive before a move is saved: keep the unsaved position and size on screen. */
+  const apply = (d: FloorData) => floor.setData({ ...d, tables: d.tables.map((t) => ({ ...t, ...unsaved.current.get(t.id) })) });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flush = async () => {
     const batch = [...pending.current.values()];
@@ -41,20 +46,29 @@ export function Floor() {
     if (!batch.length) return;
     setSaving("saving");
     try {
-      await api("/floor/layout", { method: "PUT", body: { tables: batch.map(({ id, x, y, w, h, rotation }) => ({ id, x, y, w, h, rotation })) } });
-      setSaving("saved");
+      await api("/floor/layout", { method: "PUT", body: { tables: batch } });
+      for (const b of batch) if (unsaved.current.get(b.id) === b) unsaved.current.delete(b.id);
+      // A newer move may already be waiting; only say "saved" when nothing is.
+      setSaving(pending.current.size ? "saving" : "saved");
     } catch (e) {
+      unsaved.current.clear();
       setSaving("idle");
       toast(e instanceof ApiError ? e.message : "Couldn't save the layout.", "crit");
       void floor.reload();
     }
   };
   /** Move/rotate locally at once, then save shortly after the last change. */
-  const place = (t: DiningTable, patch: Partial<DiningTable>) => {
-    const next = { ...t, ...patch };
-    floor.setData((d) => d && { ...d, tables: d.tables.map((x) => (x.id === t.id ? next : x)) });
-    pending.current.set(t.id, next);
+  const place = (t: DiningTable, patch: Partial<DiningTable> | ((now: DiningTable) => Partial<DiningTable>)) => {
+    // Several key presses can arrive before the screen redraws, so each one builds on the latest unsaved position.
+    const now = { ...t, ...unsaved.current.get(t.id) };
+    const next = { ...now, ...(typeof patch === "function" ? patch(now) : patch) };
+    floor.setData((d) => d && { ...d, tables: d.tables.map((x) => (x.id === t.id ? { ...x, ...shape(next) } : x)) });
+    const s = shape(next);
+    pending.current.set(t.id, s);
+    unsaved.current.set(t.id, s);
     clearTimeout(timer.current);
+    // Say so straight away: "All changes saved" must never show while an edit is still waiting to be sent.
+    setSaving("saving");
     timer.current = setTimeout(flush, 600);
   };
   useEffect(() => () => { clearTimeout(timer.current); void flush(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -134,7 +148,7 @@ export function Floor() {
 
 function Canvas({ tables, selected, onSelect, onPlace, onAdd, sectionName }: {
   tables: DiningTable[]; selected: string | null; onSelect: (id: string | null) => void;
-  onPlace: (t: DiningTable, patch: Partial<DiningTable>) => void; onAdd: () => void; sectionName: string;
+  onPlace: (t: DiningTable, patch: Partial<DiningTable> | ((now: DiningTable) => Partial<DiningTable>)) => void; onAdd: () => void; sectionName: string;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
@@ -160,11 +174,12 @@ function Canvas({ tables, selected, onSelect, onPlace, onAdd, sectionName }: {
     const d: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (d[e.key]) {
       e.preventDefault();
-      onPlace(t, { x: clamp(t.x + d[e.key][0], 0, W - t.w), y: clamp(t.y + d[e.key][1], 0, H - t.h) });
+      const [dx, dy] = d[e.key];
+      onPlace(t, (now) => ({ x: clamp(now.x + dx, 0, W - now.w), y: clamp(now.y + dy, 0, H - now.h) }));
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onSelect(t.id);
-    } else if (e.key.toLowerCase() === "r") onPlace(t, { rotation: (t.rotation + 45) % 360 });
+    } else if (e.key.toLowerCase() === "r") onPlace(t, (now) => ({ rotation: (now.rotation + 45) % 360 }));
   };
 
   return (
