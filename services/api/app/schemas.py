@@ -1,7 +1,8 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Literal
+from decimal import Decimal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -466,3 +467,49 @@ class ObservationsIn(In):
 
 class SnapshotIn(In):
     jpeg_b64: str = Field(min_length=100, max_length=540_000)
+
+
+# ---------- inventory ----------
+Qty = Annotated[Decimal, Field(gt=0, le=10_000_000, max_digits=12, decimal_places=3)]
+
+
+class IngredientIn(In):
+    name: str = Field(min_length=1, max_length=80)
+    unit: Literal["g", "ml", "pc"]
+    reorder_at: Decimal = Field(default=Decimal(0), ge=0, le=10_000_000, max_digits=12, decimal_places=3)
+    auto_sold_out: bool = True
+    supplier_id: uuid.UUID | None = None
+    # Stock on the shelf today, recorded as the first count.
+    opening: Decimal = Field(default=Decimal(0), ge=0, le=10_000_000, max_digits=12, decimal_places=3)
+
+
+class IngredientPatch(In):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    reorder_at: Decimal | None = Field(default=None, ge=0, le=10_000_000, max_digits=12, decimal_places=3)
+    auto_sold_out: bool | None = None
+    supplier_id: uuid.UUID | None = None
+    clear_supplier: bool = False
+
+
+class StockMoveIn(In):
+    # purchase: stock arrived. wastage: spoiled, spilled or thrown away. count: what is actually on the shelf now.
+    kind: Literal["purchase", "wastage", "count"]
+    qty: Decimal = Field(ge=0, le=10_000_000, max_digits=12, decimal_places=3)
+    note: str = Field(default="", max_length=200)
+    supplier_id: uuid.UUID | None = None
+    cost_paise: int | None = Field(default=None, ge=0, le=10_000_000_00)
+
+
+class RecipeLineIn(In):
+    ingredient_id: uuid.UUID
+    qty: Qty
+
+
+class RecipeIn(In):
+    lines: list[RecipeLineIn] = Field(max_length=40)
+
+
+class SupplierIn(In):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(default="", max_length=30)
+    note: str = Field(default="", max_length=200)

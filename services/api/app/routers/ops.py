@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
-from .. import billing, live, vision
+from .. import billing, live, stock, vision
 from ..audit import audit
 from ..db import tx
 from ..deps import Principal, current_principal
@@ -225,14 +225,18 @@ async def cancel_item(item_id: uuid.UUID, body: CancelItemIn, p: Principal = Dep
         r = (
             await conn.execute(
                 text(
-                    "update order_items oi set status = 'cancelled', cancelled_at = now(), cancel_reason = :r from orders o "
-                    "where oi.id = :id and o.id = oi.order_id and oi.status in ('queued', 'preparing') returning oi.name, o.session_id, o.number"
+                    "with was as (select id, status from order_items where id = :id for update) "
+                    "update order_items oi set status = 'cancelled', cancelled_at = now(), cancel_reason = :r from orders o, was "
+                    "where oi.id = was.id and o.id = oi.order_id and was.status in ('queued', 'preparing') "
+                    "returning oi.name, o.session_id, o.number, was.status as was"
                 ),
                 {"r": body.reason, "id": item_id},
             )
         ).first()
         if r is None:
             raise ApiError(409, "too_late", "This dish is already cooked or served, so it can't be cancelled here.")
+        if r.was == "queued":  # the kitchen hadn't started, so nothing was used
+            await stock.give_back(conn, tid, item_id, p.user_id)
         await audit(conn, tid, p.user_id, "order.item_cancelled", r.name, {"order": r.number, "reason": body.reason})
         await emit(conn, tid, "order", r.session_id)
         return await board_payload(conn, p)

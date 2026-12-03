@@ -134,3 +134,23 @@ Known limits:
 - The load numbers come from the build sandbox, not the server.
 - Monitoring is a health endpoint, structured logs and container restarts. Dashboards and alerting are not set up.
 - Live camera video in the browser (MediaMTX) is still not built; table areas use a still picture.
+
+## Phase 7: expansion, first module: inventory (done)
+
+- [x] Migration 0007: suppliers, ingredients, recipe lines and a stock ledger that is only ever added to. RLS on every table.
+- [x] Stock is kept in grams, millilitres or pieces; screens read and accept kilograms and litres.
+- [x] A confirmed order takes its recipes' ingredients off the shelf, once, however often the request is retried. A dish cancelled before the kitchen starts gives them back; once cooking has started it does not.
+- [x] A dish goes off the menu by itself when an ingredient can't cover one more serving, and comes back when a delivery or a count shows enough. This is separate from the manual "sold out" switch, so neither overwrites the other. It can be switched off per ingredient.
+- [x] Stock figures never refuse an order. If more is used than the records held, the figure goes negative and the screen asks for a count.
+- [x] Deliveries (with supplier and cost), waste (a reason is required) and counts, by managers and the kitchen. Setup (ingredients, recipes, suppliers) is for managers.
+- [x] Inventory at `/app/inventory`: stock with low/out/needs-a-count states and seven-day usage and waste, recipes per dish, history, suppliers. The kitchen display links to it.
+- [x] E-Operator reports what is out, which dishes are off the menu because of it, and what is running low.
+- [x] Tests: 6 API tests (use, retry, sell out and return, cancel, waste, count, negative stock, manual switch, roles, isolation, E-Operator wording) and a browser flow from "add ingredient" through a guest order to the dish leaving and returning on the guest's phone, with axe checks.
+
+Known limits:
+
+- Recipes are per dish. Modifier options ("extra paneer") don't change what is used yet.
+- No purchase orders, no stock valuation or food-cost report yet; deliveries record what was paid.
+- One stock room per restaurant. Per-outlet stock comes with multi-outlet.
+
+Still to come in this phase, each needing something from outside: more camera modules (staff entry and exit, kitchen pass, hygiene) need real camera footage to validate; POS and delivery-partner adapters need vendor accounts; multi-outlet is self-contained and can be built next.

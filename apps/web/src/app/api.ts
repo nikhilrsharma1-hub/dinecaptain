@@ -207,3 +207,9 @@ export interface CamerasData {
 export interface DomainRecord { type: "CNAME" | "TXT"; name: string; value: string; purpose: string }
 export interface DomainRow { id: string; hostname: string; kind: "default" | "custom"; status: "pending" | "verified" | "active"; verified_at: string | null; checked_at: string | null; check_detail: string | null; records: DomainRecord[] }
 export interface DomainsData { enabled: boolean; can_manage: boolean; max_custom: number; domains: DomainRow[] }
+
+export type StockUnit = "g" | "ml" | "pc";
+export interface Ingredient { id: string; name: string; unit: StockUnit; on_hand: number; reorder_at: number; auto_sold_out: boolean; supplier_id: string | null; used_7d: number; wasted_7d: number; state: "ok" | "low" | "out" | "recount" }
+export interface Supplier { id: string; name: string; phone: string; note: string }
+export interface StockMovement { id: string; ingredient_id: string; ingredient: string; unit: StockUnit; kind: "purchase" | "usage" | "return" | "wastage" | "count"; delta: number; balance_after: number; note: string; cost_paise: number | null; created_at: string; by_name: string; supplier: string | null }
+export interface InventoryData { can_manage: boolean; ingredients: Ingredient[]; recipes: Record<string, { ingredient_id: string; qty: number }[]>; dishes: { id: string; name: string; category: string; available: boolean; stock_out: boolean }[]; movements: StockMovement[]; suppliers: Supplier[] }
