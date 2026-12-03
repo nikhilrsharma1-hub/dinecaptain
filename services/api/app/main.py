@@ -16,7 +16,7 @@ from .config import get_settings
 from .db import dispose, tx
 from .deps import UNSAFE
 from .errors import ApiError, api_error_handler, validation_handler
-from .routers import auth, staff, workspace
+from .routers import auth, floor, menu, shifts, staff, workspace
 
 VERSION = "0.1.0"
 
@@ -135,7 +135,7 @@ def create_app() -> FastAPI:
                 )
             return [dict(r) for r in rows]
 
-    for r in (auth.router, workspace.router, staff.router):
+    for r in (auth.router, workspace.router, staff.router, floor.router, menu.router, shifts.router):
         app.include_router(r)
     return app
 

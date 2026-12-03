@@ -4,7 +4,7 @@ import { Button } from "@/ui";
 import { type Onboarding, type Tenant } from "../api";
 import { Loading, Page, Panel } from "../components/Page";
 import { useSession } from "../session";
-import { STEPS } from "../steps";
+import { STEP_LINK, STEPS } from "../steps";
 import { useApi } from "../useApi";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
@@ -40,7 +40,7 @@ export function Overview() {
                   <h2 className="mt-1.5 text-lg font-bold tracking-tight">Next: {STEPS[next.step].label}</h2>
                   <p className="mt-1 text-ink-2">{STEPS[next.step].body}</p>
                   {isManager && (
-                    <Link to={next.step === "staff" ? "/app/staff" : `/app/setup/${next.step}`} className="mt-4 inline-block">
+                    <Link to={STEP_LINK[next.step]} className="mt-4 inline-block">
                       <Button size="lg">Continue setup <ArrowRight size={18} aria-hidden /></Button>
                     </Link>
                   )}
@@ -48,7 +48,7 @@ export function Overview() {
               ) : (
                 <>
                   <h2 className="mt-1.5 text-lg font-bold tracking-tight">Everything available today is set up</h2>
-                  <p className="mt-1 text-ink-2">Floors, menu and the live floor open in the next release. We'll walk you through each one.</p>
+                  <p className="mt-1 text-ink-2">Guest ordering, the kitchen display and the live floor open in the next release. We'll walk you through each one.</p>
                 </>
               )}
             </div>

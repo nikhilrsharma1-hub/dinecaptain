@@ -15,7 +15,13 @@ from ..tenancy import ONBOARDING_STEPS
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
 
 # Steps that have a working screen in this release; the rest open in later phases.
-LIVE_STEPS = {"profile", "brand", "staff"}
+LIVE_STEPS = {"profile", "brand", "floors", "staff", "menu", "kitchen"}
+# A step can only be marked done once the thing it sets up really exists.
+READY = {
+    "floors": ("select 1 from dining_tables where archived_at is null limit 1", "Add at least one table first."),
+    "menu": ("select 1 from menu_versions limit 1", "Publish your menu first."),
+    "kitchen": ("select 1 from stations where archived_at is null limit 1", "Add at least one kitchen station first."),
+}
 
 
 @router.get("/public/config")
@@ -136,6 +142,10 @@ async def patch_onboarding(step: str, body: OnboardingPatch, p: Principal = Depe
     if body.status == "done" and step not in LIVE_STEPS:
         raise ApiError(409, "step_unavailable", "This step opens in a later release.")
     async with tx(tid, p.user_id) as conn:
+        if body.status == "done" and step in READY:
+            sql, why = READY[step]
+            if not (await conn.execute(text(sql))).first():
+                raise ApiError(409, "not_ready", why)
         await conn.execute(
             text(
                 "update onboarding_steps set status = coalesce(:s, status), "

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import {
-  BarChart3, BookOpen, ChefHat, ChevronsUpDown, Cctv, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu as MenuIcon, Moon, ReceiptText,
+  Armchair, BarChart3, BookOpen, ChefHat, ChevronsUpDown, Cctv, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, Radio, ReceiptText,
   Settings, Sparkles, Sun, Users, Wallet, X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -14,15 +14,16 @@ import { Monogram } from "./Monogram";
 const MAIN = [
   { to: "/app", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
+  { to: "/app/floor", label: "Floor plan", icon: Armchair, managers: true },
+  { to: "/app/menu", label: "Menu", icon: BookOpen },
   { to: "/app/staff", label: "Staff", icon: Users, managers: true },
   { to: "/app/settings", label: "Settings", icon: Settings },
 ];
 const SOON = [
   { label: "E-Operator", icon: Sparkles },
-  { label: "Live floor", icon: LayoutGrid },
+  { label: "Live floor", icon: Radio },
   { label: "Orders", icon: ReceiptText },
   { label: "Kitchen", icon: ChefHat },
-  { label: "Menu", icon: BookOpen },
   { label: "Billing", icon: Wallet },
   { label: "Cameras", icon: Cctv },
   { label: "Reports", icon: BarChart3 },

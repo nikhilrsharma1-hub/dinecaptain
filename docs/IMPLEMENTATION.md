@@ -37,3 +37,18 @@ Full reasoning, risks and open decisions are in the planning doc shared in the p
 - [x] Docker Compose (Postgres, API, Caddy) with a smoke test in CI
 - [ ] Redis (arrives with live operations in phase 3; not needed yet)
 
+
+## Phase 2 checklist
+
+- [x] Migration `0002_setup`: sections, tables, kitchen stations, menu (categories, items, modifier groups and options), immutable published menu versions, shifts, section assignments; all with forced row-level security and tenant-scoped foreign keys
+- [x] Floor plan editor: sections, bulk table generation (T01, T02… continuing the numbering), drag and drop with snap, keyboard movement, rename, seats, shape, rotate, move between sections; layout autosaves
+- [x] Each table has an opaque QR token that resolves without a tenant context and can be rotated (printing the codes is the "Apps" step in a later phase)
+- [x] Kitchen stations, with per-dish routing and a warning for dishes without a station
+- [x] Menu builder: categories (ordered), dishes with price in integer paise, GST rate, veg/egg/non-veg mark, declared allergens, prep time, options and add-ons, sold-out switch (managers and chefs)
+- [x] Spreadsheet import (paste from Excel/Sheets or a .csv file) into the draft, with a preview and row-level problems
+- [x] Publish: freezes the draft into a numbered snapshot; later edits show as unpublished changes
+- [x] Shifts (overnight supported) and who covers each section: waiter, backup, captain, with role checks
+- [x] Setup steps for floors, menu and kitchen can only be marked done once tables, a published menu and a station really exist
+- [x] Tests: 46 API tests (10 new, including cross-restaurant isolation for every new table), 16 unit tests (money parsing, CSV parsing), 10 browser runs on desktop and phone with axe in light and dark
+- [ ] Menu import from PDF or photo (needs a document-extraction service; spreadsheet import covers the same data today)
+- [ ] Opening hours editor, per-table (rather than per-section) waiter assignment, staff phone and employee ID

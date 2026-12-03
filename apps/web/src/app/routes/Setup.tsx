@@ -7,11 +7,11 @@ import { BrandEditor } from "../components/BrandEditor";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
 import { useSession } from "../session";
-import { STEPS } from "../steps";
+import { STEP_LINK, STEPS } from "../steps";
 import { toast } from "../toast";
 import { useApi } from "../useApi";
 
-const stepLink = (step: string) => (step === "staff" ? "/app/staff" : `/app/setup/${step}`);
+const stepLink = (step: string) => STEP_LINK[step] ?? "/app/setup";
 
 export function SetupIndex() {
   const ob = useApi<Onboarding>("/onboarding");

@@ -1,14 +1,17 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { Check, Copy, Mail, MoreHorizontal, UserPlus } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { Alert, Avatar, Badge, Button, Field, Input, Spinner } from "@/ui";
-import { api, ROLE_HINT, ROLE_LABEL, type Invite, type Member, type Onboarding, type Role } from "../api";
+import { Alert, Avatar, Badge, Button, Field, Input, Segmented, Spinner } from "@/ui";
+import { api, ROLE_HINT, ROLE_LABEL, type Invite, type Member, type Role } from "../api";
 import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
+import { StepBanner } from "../components/StepBanner";
 import { useSession } from "../session";
 import { toast } from "../toast";
 import { useApi } from "../useApi";
 import { useForm } from "../useForm";
+import { Shifts } from "./Shifts";
 
 type InviteRole = Exclude<Role, "owner">;
 const ROLES = Object.keys(ROLE_HINT) as InviteRole[];
@@ -20,30 +23,21 @@ const ago = (iso: string) => {
 export function Staff() {
   const me = useSession((s) => s.me)!;
   const staff = useApi<{ members: Member[]; invites: Invite[] }>("/staff");
-  const ob = useApi<Onboarding>("/onboarding");
   const [inviting, setInviting] = useState(false);
-  const staffStep = ob.data?.steps.find((s) => s.step === "staff");
-
-  const markStep = async (status: "done" | "skipped") => {
-    ob.setData(await api<Onboarding>("/onboarding/staff", { method: "PATCH", body: { status } }));
-    toast(status === "done" ? "Team step marked done" : "Skipped for now");
-  };
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "shifts" ? "shifts" : "team";
 
   return (
     <Page title="Staff" sub="Everyone who works in your restaurant, and what they can do."
-      action={<Button size="lg" icon={<UserPlus size={18} aria-hidden />} onClick={() => setInviting(true)}>Invite staff</Button>}>
-      {!staff.data ? <Loading error={staff.error} /> : (
+      action={<div className="flex flex-wrap items-center gap-3">
+        <Segmented label="Staff section" value={tab} onChange={(t) => setParams(t === "shifts" ? { tab: t } : {}, { replace: true })}
+          options={[{ value: "team", label: "Team" }, { value: "shifts", label: "Shifts and sections" }]} />
+        <Button size="lg" icon={<UserPlus size={18} aria-hidden />} onClick={() => setInviting(true)}>Invite staff</Button>
+      </div>}>
+      {staff.data && <StepBanner step="staff" allowSkip ready={staff.data.members.length + staff.data.invites.length >= 2}
+        hint="Invite at least your managers and captains, set up shifts, then mark this step done." />}
+      {!staff.data ? <Loading error={staff.error} /> : tab === "shifts" ? <Shifts members={staff.data.members} /> : (
         <div className="grid gap-5">
-          {staffStep && staffStep.status !== "done" && staffStep.status !== "skipped" && (
-            <div className="flex flex-col gap-3 rounded-xl border border-brand/30 bg-brand-soft p-4 sm:flex-row sm:items-center">
-              <p className="flex-1 text-sm text-ink-2"><strong className="text-ink">Setup step: invite your team.</strong> Invite at least your managers and captains, then mark this step done.</p>
-              <div className="flex gap-2">
-                <Button variant="ghost" size="sm" onClick={() => markStep("skipped")}>Skip for now</Button>
-                <Button size="sm" disabled={staff.data.members.length + staff.data.invites.length < 2} onClick={() => markStep("done")}>Mark done</Button>
-              </div>
-            </div>
-          )}
-
           <Panel title={`Team (${staff.data.members.length})`}>
             <ul className="-my-3 divide-y">
               {staff.data.members.map((m) => (

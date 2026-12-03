@@ -86,3 +86,27 @@ export const RESTAURANT_TYPES: { value: string; label: string }[] = [
   { value: "cloud_kitchen", label: "Cloud kitchen" },
   { value: "other", label: "Something else" },
 ];
+
+// ---------- phase 2: floor, menu, shifts ----------
+export type Shape = "square" | "round" | "rect";
+export interface Section { id: string; name: string; sort: number }
+export interface DiningTable { id: string; section_id: string; label: string; seats: number; shape: Shape; x: number; y: number; w: number; h: number; rotation: number; active: boolean }
+export interface Floor { sections: Section[]; tables: DiningTable[] }
+export interface Station { id: string; name: string; items: number }
+export type Diet = "veg" | "egg" | "nonveg";
+export interface ModifierOption { id?: string; name: string; price_delta_paise: number }
+export interface ModifierGroup { id?: string; name: string; min_select: number; max_select: number; options: ModifierOption[] }
+export interface MenuItem {
+  id: string; category_id: string; name: string; description: string; price_paise: number; tax_bps: number; diet: Diet;
+  allergens: string[]; station_id: string | null; prep_minutes: number; available: boolean; modifier_groups: ModifierGroup[];
+}
+export interface MenuCategory { id: string; name: string; items: MenuItem[] }
+export interface Menu {
+  categories: MenuCategory[];
+  published: null | { version: number; item_count: number; published_at: string };
+  has_unpublished_changes: boolean;
+}
+export interface Shift { id: string; name: string; start_time: string; end_time: string; days: number[] }
+export type Duty = "primary" | "backup" | "captain";
+export interface Shifts { shifts: Shift[]; assignments: { shift_id: string; section_id: string; duty: Duty; user_id: string }[] }
+export const ALLERGENS = ["gluten", "dairy", "nuts", "peanuts", "soy", "egg", "fish", "shellfish", "sesame", "mustard"] as const;
