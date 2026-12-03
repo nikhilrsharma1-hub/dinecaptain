@@ -55,6 +55,8 @@ export function Floor() {
     floor.setData((d) => d && { ...d, tables: d.tables.map((x) => (x.id === t.id ? next : x)) });
     pending.current.set(t.id, next);
     clearTimeout(timer.current);
+    // Say so straight away: "All changes saved" must never show while an edit is still waiting to be sent.
+    setSaving("saving");
     timer.current = setTimeout(flush, 600);
   };
   useEffect(() => () => { clearTimeout(timer.current); void flush(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
