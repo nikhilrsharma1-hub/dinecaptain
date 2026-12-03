@@ -84,8 +84,13 @@ test("owner builds the floor plan, menu, stations and a shift, all saved for rea
   await page.getByRole("button", { name: "Publish menu" }).click();
   await expect(page.getByText("Your menu is live")).toBeVisible();
   await expect(page.getByText(/Version 1 with 2 dishes/)).toBeVisible();
-  // Marking a dish sold out is a change that needs publishing.
+  // Sold out applies at once and needs no publish; a price change does.
   await page.getByRole("switch", { name: "Paneer tikka available" }).click();
+  await expect(page.getByText("Sold out")).toBeVisible();
+  await expect(page.getByText("You have unpublished changes")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit Paneer tikka" }).click();
+  await page.getByLabel("Price (₹)").fill("345");
+  await page.getByRole("button", { name: "Save dish" }).click();
   await expect(page.getByText("You have unpublished changes")).toBeVisible();
   await axe(page, "menu");
   await page.getByRole("button", { name: "Publish changes" }).click();

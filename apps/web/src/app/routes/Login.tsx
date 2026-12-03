@@ -16,7 +16,7 @@ export function Login() {
   const onSubmit = f.submit(
     async (v) => {
       const me = await api<Me>("/auth/login", { body: v });
-      setMe(me, me.active && from?.startsWith("/app") ? from : homeFor(me));
+      setMe(me, me.active && from && /^\/(app|staff|kds)(\/|$|\?)/.test(from) ? from : homeFor(me));
     },
     (v) => ({ email: v.email.includes("@") ? undefined : "Enter the email you signed up with.", password: v.password ? undefined : "Enter your password." }),
   );

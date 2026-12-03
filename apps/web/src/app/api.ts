@@ -110,3 +110,46 @@ export interface Shift { id: string; name: string; start_time: string; end_time:
 export type Duty = "primary" | "backup" | "captain";
 export interface Shifts { shifts: Shift[]; assignments: { shift_id: string; section_id: string; duty: Duty; user_id: string }[] }
 export const ALLERGENS = ["gluten", "dairy", "nuts", "peanuts", "soy", "egg", "fish", "shellfish", "sesame", "mustard"] as const;
+
+// ---------- phase 3: live operations ----------
+export type ItemStatus = "queued" | "preparing" | "ready" | "served" | "cancelled";
+export interface ChosenModifier { group: string; name: string; price_delta_paise: number }
+export interface LiveOption { id: string; name: string; price_delta_paise: number }
+export interface LiveGroup { id: string; name: string; min_select: number; max_select: number; options: LiveOption[] }
+export interface LiveMenuItem extends Omit<MenuItem, "category_id" | "station_id" | "modifier_groups"> { modifier_groups: LiveGroup[] }
+export interface LiveMenu { version: number; categories: { id: string; name: string; items: LiveMenuItem[] }[] }
+export interface OrderLine {
+  id: string; name: string; diet: Diet; qty: number; unit_price_paise: number; modifiers: ChosenModifier[]; note: string; status: ItemStatus;
+  station_name?: string | null;
+}
+export interface LiveOrder { id: string; number: number; source?: "guest" | "staff"; note: string; allergy_note: string; created_at: string; items: OrderLine[] }
+export interface Bill { subtotal_paise: number; tax_paise: number; total_paise: number }
+export type TaskKind = "call_waiter" | "water" | "bill" | "serve" | "clean" | "other";
+export interface GuestState {
+  restaurant: { name: string; primary_color: string };
+  table: { label: string; section: string };
+  orders: LiveOrder[];
+  requests: { kind: TaskKind; status: "open" | "acked"; created_at: string }[];
+  bill: Bill;
+  now: string;
+}
+export interface LiveTask {
+  id: string; table_id: string; table_label: string; session_id: string | null; order_id: string | null; kind: TaskKind;
+  source: "guest" | "kitchen" | "staff" | "system"; note: string; status: "open" | "acked"; escalation_level: number;
+  created_at: string; acked_at: string | null; acked_by: string | null; acked_by_name: string; mine: boolean;
+}
+export type TableState = "free" | "seated" | "ordered" | "attention" | "cleaning";
+export interface BoardTable extends DiningTable {
+  state: TableState; level: number;
+  session: null | { id: string; opened_at: string; orders: LiveOrder[]; bill: Bill };
+}
+export interface Board { sections: { id: string; name: string }[]; tables: BoardTable[]; tasks: LiveTask[]; now: string }
+export interface KdsItem {
+  id: string; name: string; diet: Diet; qty: number; modifiers: ChosenModifier[]; note: string; status: "queued" | "preparing" | "ready";
+  station_name: string | null; prep_minutes: number; started_at: string | null; ready_at: string | null;
+}
+export interface KdsTicket {
+  order_id: string; number: number; table_label: string; source: "guest" | "staff"; note: string; allergy_note: string; created_at: string;
+  status: "new" | "preparing" | "ready"; prep_minutes: number; items: KdsItem[];
+}
+export interface Kds { stations: { id: string; name: string; open: number }[]; unassigned: number; open: number; tickets: KdsTicket[]; now: string }

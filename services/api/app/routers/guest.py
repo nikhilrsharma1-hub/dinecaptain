@@ -1,0 +1,154 @@
+"""What a guest's phone can do after scanning the QR on their table. No account, no app install."""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy import text
+
+from .. import live
+from ..config import get_settings
+from ..db import tx
+from ..deps import client_ip
+from ..errors import ApiError
+from ..events import stream
+from ..ratelimit import hit
+from ..schemas import GuestRequestIn, GuestSessionIn, OrderIn
+from ..security import token_hash
+
+router = APIRouter(prefix="/api/v1/guest", tags=["guest"])
+
+GUEST_COOKIE = "dc_guest"
+
+
+@dataclass(frozen=True)
+class Guest:
+    tenant_id: uuid.UUID
+    outlet_id: uuid.UUID
+    session_id: uuid.UUID
+    table_id: uuid.UUID
+
+
+async def _lookup(token: str | None) -> Guest | None:
+    if not token:
+        return None
+    async with tx() as conn:
+        r = (
+            await conn.execute(
+                text("select tenant_id, outlet_id, session_id, table_id from app.guest_session(:h)"), {"h": token_hash(token)}
+            )
+        ).first()
+    return Guest(r.tenant_id, r.outlet_id, r.session_id, r.table_id) if r else None
+
+
+async def current_guest(request: Request) -> Guest:
+    g = await _lookup(request.cookies.get(GUEST_COOKIE))
+    if g is None:
+        raise ApiError(401, "guest_session_ended", "This table's session has ended. Scan the QR code on your table to start again.")
+    return g
+
+
+async def state(conn, g: Guest) -> dict:
+    r = (
+        (
+            await conn.execute(
+                text(
+                    "select tn.name restaurant, b.primary_color, t.label, s.name section from dining_tables t "
+                    "join sections s on s.id = t.section_id join tenants tn on tn.id = t.tenant_id "
+                    "join branding b on b.tenant_id = t.tenant_id where t.id = :t"
+                ),
+                {"t": g.table_id},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    orders = (await live.orders_for(conn, [g.session_id]))[g.session_id]
+    requests = (
+        (
+            await conn.execute(
+                text(
+                    "select kind, status, created_at from tasks where session_id = :s and source = 'guest' "
+                    "and status in ('open', 'acked') order by created_at"
+                ),
+                {"s": g.session_id},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        "restaurant": {"name": r["restaurant"], "primary_color": r["primary_color"]},
+        "table": {"label": r["label"], "section": r["section"]},
+        "orders": [
+            {
+                **{k: o[k] for k in ("id", "number", "note", "allergy_note", "created_at")},
+                "items": [
+                    {k: i[k] for k in ("id", "name", "diet", "qty", "unit_price_paise", "modifiers", "note", "status")} for i in o["items"]
+                ],
+            }
+            for o in orders
+        ],
+        "requests": [dict(x) for x in requests],
+        "bill": live.bill(orders),
+        "now": datetime.now(UTC),
+    }
+
+
+@router.post("/session")
+async def start(body: GuestSessionIn, request: Request, response: Response):
+    """Exchange the table's QR token for a guest session on this phone."""
+    hit("guest_session", client_ip(request), 30, 60)
+    async with tx() as conn:
+        t = (await conn.execute(text("select tenant_id, outlet_id, table_id from app.table_for_qr(:q)"), {"q": body.qr_token})).first()
+    if t is None:
+        raise ApiError(404, "unknown_table", "This QR code isn't active any more. Please ask a member of staff.")
+    have = await _lookup(request.cookies.get(GUEST_COOKIE))
+    async with tx(t.tenant_id) as conn:
+        session_id, _ = await live.open_session(conn, t.tenant_id, t.outlet_id, t.table_id)
+        if have is None or have.session_id != session_id:
+            s = get_settings()
+            response.set_cookie(
+                GUEST_COOKIE,
+                await live.mint_guest_token(conn, t.tenant_id, session_id),
+                max_age=live.GUEST_TOKEN_HOURS * 3600,
+                httponly=True,
+                secure=s.cookie_secure,
+                samesite="lax",
+                path="/",
+            )
+        return await state(conn, Guest(t.tenant_id, t.outlet_id, session_id, t.table_id))
+
+
+@router.get("/state")
+async def get_state(g: Guest = Depends(current_guest)):
+    async with tx(g.tenant_id) as conn:
+        return await state(conn, g)
+
+
+@router.get("/menu")
+async def menu(g: Guest = Depends(current_guest)):
+    async with tx(g.tenant_id) as conn:
+        return await live.guest_menu(conn, g.outlet_id)
+
+
+@router.post("/orders", status_code=201)
+async def order(body: OrderIn, g: Guest = Depends(current_guest)):
+    hit("guest_order", str(g.session_id), 10, 60)
+    async with tx(g.tenant_id) as conn:
+        await live.place_order(conn, g.tenant_id, g.outlet_id, g.session_id, g.table_id, "guest", None, body)
+        return await state(conn, g)
+
+
+@router.post("/requests", status_code=201)
+async def request_service(body: GuestRequestIn, g: Guest = Depends(current_guest)):
+    hit("guest_request", str(g.session_id), 12, 60)
+    async with tx(g.tenant_id) as conn:
+        await live.create_task(conn, g.tenant_id, g.outlet_id, g.table_id, body.kind, "guest", session_id=g.session_id, note=body.note)
+        return await state(conn, g)
+
+
+@router.get("/events")
+async def events(request: Request, g: Guest = Depends(current_guest)):
+    return stream(request, g.tenant_id, g.session_id)

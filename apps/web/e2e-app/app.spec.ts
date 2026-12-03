@@ -56,7 +56,12 @@ test("owner signs up, sets up, invites a captain who joins; password reset works
   await cap.getByLabel("Your full name").fill("Ravi Kumar");
   await cap.getByLabel("Choose a password").fill("Filter-Coffee-Strong-8");
   await cap.getByRole("button", { name: "Accept invite" }).click();
+  await expect(cap).toHaveURL(/\/staff$/); // floor staff land on the screen they use all shift
+  await expect(cap.getByText("All clear")).toBeVisible();
+  await cap.getByRole("link", { name: "Open the management view" }).click();
   await expect(cap).toHaveURL(/\/app$/);
+  await cap.goto("/app/live");
+  await expect(cap.getByRole("heading", { name: "Live floor" })).toBeVisible();
   await expect(cap.getByRole("link", { name: "Staff" })).toHaveCount(0); // captains don't manage staff
   await ctx.close();
 

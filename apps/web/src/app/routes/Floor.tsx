@@ -211,7 +211,7 @@ function Canvas({ tables, selected, onSelect, onPlace, onAdd, sectionName }: {
 }
 
 /** Little chair marks around a table, spread evenly, so capacity reads at a glance. */
-function Chairs({ t }: { t: DiningTable }) {
+export function Chairs({ t }: { t: DiningTable }) {
   const n = Math.min(t.seats, 12);
   const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
   const marks = [];

@@ -34,4 +34,9 @@ export const useSession = create<SessionState>((set) => ({
 }));
 
 /** Where a signed-in person should land. */
-export const homeFor = (me: Me) => (me.active ? "/app" : me.workspaces.length ? "/choose" : "/signup");
+export const homeFor = (me: Me) => {
+  if (!me.active) return me.workspaces.length ? "/choose" : "/signup";
+  // People who work the floor or the kitchen land on the screen they use all shift.
+  if (me.active.role === "chef") return "/kds";
+  return ["waiter", "captain", "cleaner", "cashier"].includes(me.active.role) ? "/staff" : "/app";
+};

@@ -52,3 +52,22 @@ Full reasoning, risks and open decisions are in the planning doc shared in the p
 - [x] Tests: 46 API tests (10 new, including cross-restaurant isolation for every new table), 16 unit tests (money parsing, CSV parsing), 10 browser runs on desktop and phone with axe in light and dark
 - [ ] Menu import from PDF or photo (needs a document-extraction service; spreadsheet import covers the same data today)
 - [ ] Opening hours editor, per-table (rather than per-section) waiter assignment, staff phone and employee ID
+
+## Phase 3: live operations (done)
+
+- [x] Migration 0003: dining sessions (one open per table), hashed guest tokens, orders with idempotency keys, order lines as price/name snapshots, tasks with escalation level, task events. RLS on every table.
+- [x] Guest flow at `/t/<qr token>`: scan, browse the published menu, options, basket, place order, live progress, service requests, running bill. No account or install.
+- [x] Prices, tax and names are computed on the server from the published menu; the client only sends ids and quantities.
+- [x] Sold out is live state (not part of a published version) and reaches guests and waiters at once.
+- [x] Kitchen display at `/kds`: tickets per station, allergy banner, timers against prep target, start / ready per dish or per ticket, all-day counts.
+- [x] Waiter app at `/staff`: task inbox with timers, "I'm on it" / done, tables, take an order at the table, sound and vibration on new tasks.
+- [x] Routing and escalation: a task goes to the section's primary waiter for the running shift; 30 s reminder, 60 s backup added, 120 s captain added. Nobody assigned means the whole floor sees it. Leads always see everything.
+- [x] Live floor at `/app/live` for owners, managers and captains: room map by state, open tasks, table detail, cancel a dish with a reason, close a table (guest phones are cut off, a reset task is created).
+- [x] Realtime: writes call `pg_notify` in their transaction; one listener per API process fans out to server-sent event streams per restaurant. Streams carry hints only; clients refetch through authorised endpoints, and fall back to a 20 s poll.
+- [x] Tests: 8 API tests (pricing, idempotency, validation, kitchen to table, routing and escalation, close, isolation, events) and a browser test of the whole flow across four devices, on desktop and phone, with axe checks.
+
+Known limits, on purpose for now:
+
+- Table QR codes are static. Someone who photographed one could open a visit remotely. Mitigations today: closing a table cuts off every phone, a new visit needs an explicit tap, and managers can rotate a table's QR. A "confirm first order" switch is planned with the expansion phase.
+- Closing a table does not take payment yet. That arrives with checkout in phase 4.
+- Rate limits and the event hub are per API process. Both move to Redis when the API runs more than one process (pg_notify already reaches every process).

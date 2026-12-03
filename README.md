@@ -3,10 +3,12 @@
 A white-labelled, multi-tenant cloud restaurant platform: guest QR ordering, waiter and kitchen apps,
 a live floor, and an E-Operator that turns camera and operational signals into actionable tasks.
 
-> **Status: Phase 2 (restaurant setup).** Restaurants can sign up, set up their profile and brand, invite staff,
+> **Status: Phase 3 (live operations).** Restaurants can sign up, set up their profile and brand, invite staff,
 > draw their floor plan, build and publish a menu, define kitchen stations, and set shifts with who covers each
-> section. Every restaurant's data is isolated by Postgres row-level security. Guest ordering, the kitchen display
-> and the live floor come next; their design prototype is at `/prototype` (demo data only).
+> section. Guests scan the QR on their table (`/t/<token>`) to order and call for service; the kitchen works from
+> the display at `/kds`; waiters get tasks on `/staff` with automatic escalation; managers watch the room on the
+> live floor. Every restaurant's data is isolated by Postgres row-level security. Billing and payments come next;
+> the design prototype for later screens is at `/prototype` (demo data only).
 
 ## Run it
 
