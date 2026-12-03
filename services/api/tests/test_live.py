@@ -187,9 +187,20 @@ async def test_requests_route_to_the_assigned_waiter_and_escalate(client, new_cl
     def age(seconds: int):
         admin_sql("update tasks set created_at = now() - make_interval(secs => %s) where id = %s", seconds, task)
 
-    assert await live.run_escalations() == 0
+    async def run_escalations() -> int:
+        """One scheduler tick, counting only this restaurant: other tests share the database and may leave overdue tasks."""
+
+        def moves() -> int:
+            sql = "select count(*) from task_events where task_id = %s and (event = 'reminded' or event like 'escalated_%%')"
+            return app_sql(sql, r["tenant"], task)[0][0]
+
+        before = moves()
+        await live.run_escalations()
+        return moves() - before
+
+    assert await run_escalations() == 0
     age(31)
-    assert await live.run_escalations() == 1
+    assert await run_escalations() == 1
     assert (await tasks(primary))[0]["escalation_level"] == 1 and await tasks(backup) == []
     age(61)
     await live.run_escalations()
@@ -207,7 +218,7 @@ async def test_requests_route_to_the_assigned_waiter_and_escalate(client, new_cl
     assert board["tasks"][0]["status"] == "acked" and board["tasks"][0]["mine"] is True
     assert (await primary.post(f"/api/v1/ops/tasks/{task}/ack")).status_code == 409
     age(600)
-    assert await live.run_escalations() == 0
+    assert await run_escalations() == 0
     assert (await g.get("/api/v1/guest/state")).json()["requests"][0]["status"] == "acked"
     await backup.post(f"/api/v1/ops/tasks/{task}/done")
     assert (await g.get("/api/v1/guest/state")).json()["requests"] == []

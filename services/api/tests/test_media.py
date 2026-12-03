@@ -1,8 +1,6 @@
 """Cameras in the cloud: site connectors relay private cameras outbound; every publish and view goes through a
 short-lived signed token checked by the API; the cloud worker reads relayed streams; managers watch live."""
 
-import time
-
 from app.config import get_settings
 from app.routers import media
 
@@ -11,13 +9,15 @@ from .test_live import restaurant
 from .test_setup import join
 
 
-def test_tokens_are_bound_to_path_action_and_time(monkeypatch):
-    t = media.sign("c/abc", "read", 60)
-    assert media.verify(t, "c/abc", "read")
-    assert not media.verify(t, "c/abd", "read") and not media.verify(t, "c/abc", "publish")
-    assert not media.verify(t[:-2] + "xx", "c/abc", "read") and not media.verify("nonsense", "c/abc", "read")
-    old = media.sign("c/abc", "read", -1)
-    assert not media.verify(old, "c/abc", "read")
+def test_tokens_are_bound_to_path_action_and_time():
+    a, b = "c/11111111-2222-3333-4444-555555555555", "c/11111111-2222-3333-4444-555555555556"
+    t = media.sign(a, "read", 60)
+    assert len(t) <= 64  # ffmpeg truncates RTSP user:password beyond 127 characters
+    assert media.verify(t, a, "read")
+    assert not media.verify(t, b, "read") and not media.verify(t, a, "publish")
+    assert not media.verify(t[:-2] + ("AA" if t[-2:] != "AA" else "BB"), a, "read")
+    assert not media.verify("nonsense", a, "read") and not media.verify(t, "c/not-a-uuid", "read") and not media.verify("", a, "read")
+    assert not media.verify(media.sign(a, "read", -1), a, "read")
 
 
 async def test_media_server_asks_the_api_for_every_publish_and_read(client):
@@ -107,4 +107,3 @@ async def test_live_view_links(client, new_client, monkeypatch):
     other = new_client()
     await restaurant(other)
     assert (await other.get(f"/api/v1/cameras/{cam['id']}/live")).status_code == 404
-    assert time.time() > 0

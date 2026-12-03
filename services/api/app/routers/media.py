@@ -7,12 +7,12 @@ stream path and action. Tokens are short-lived and stateless:
 - the cloud worker gets a read token for each relayed camera (in /vision/config);
 - a manager watching live gets a 10-minute read token for one camera.
 Stream paths are c/<camera id>; camera ids are unguessable and the token is checked against the path anyway.
+Tokens are kept under 64 characters because RTSP clients (ffmpeg) truncate long passwords.
 """
 
 import base64
 import hashlib
 import hmac
-import json
 import time
 import uuid
 from urllib.parse import parse_qs
@@ -41,26 +41,34 @@ def _key() -> bytes:
     return hashlib.sha256(("media:" + get_settings().camera_secret_key).encode()).digest()
 
 
+_ACTIONS = {"publish": 1, "read": 2}
+_SIG_BYTES = 16  # 128-bit HMAC: plenty for a token that lives minutes
+
+
 def sign(path: str, action: str, ttl: int) -> str:
-    body = (
-        base64.urlsafe_b64encode(json.dumps({"p": path, "a": action, "e": int(time.time()) + ttl}, separators=(",", ":")).encode())
-        .decode()
-        .rstrip("=")
-    )
-    sig = base64.urlsafe_b64encode(hmac.new(_key(), body.encode(), hashlib.sha256).digest()).decode().rstrip("=")
-    return f"{body}.{sig}"
+    """A compact token for one stream path (c/<camera id>), one action and an expiry.
+
+    It must stay short: ffmpeg cuts the user:password part of an RTSP address at 127 characters, and connectors and
+    the worker pass the token there. Layout: camera id (16 bytes), action (1), expiry (4), HMAC (16) -> 50 chars.
+    """
+    cam = uuid.UUID(path.removeprefix("c/"))
+    body = cam.bytes + bytes([_ACTIONS[action]]) + max(0, int(time.time()) + ttl).to_bytes(4, "big")
+    mac = hmac.new(_key(), body, hashlib.sha256).digest()[:_SIG_BYTES]
+    return base64.urlsafe_b64encode(body + mac).decode().rstrip("=")
 
 
 def verify(token: str, path: str, action: str) -> bool:
     try:
-        body, sig = token.split(".", 1)
-        good = base64.urlsafe_b64encode(hmac.new(_key(), body.encode(), hashlib.sha256).digest()).decode().rstrip("=")
-        if not hmac.compare_digest(good, sig):
-            return False
-        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    except (ValueError, json.JSONDecodeError):
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        want = uuid.UUID(path.removeprefix("c/"))
+    except (ValueError, TypeError):
         return False
-    return claims.get("p") == path and claims.get("a") == action and claims.get("e", 0) > time.time()
+    if len(raw) != 21 + _SIG_BYTES or action not in _ACTIONS:
+        return False
+    body, mac = raw[:21], raw[21:]
+    if not hmac.compare_digest(hmac.new(_key(), body, hashlib.sha256).digest()[:_SIG_BYTES], mac):
+        return False
+    return body[:16] == want.bytes and body[16] == _ACTIONS[action] and int.from_bytes(body[17:21], "big") > time.time()
 
 
 def path_for(camera_id) -> str:
