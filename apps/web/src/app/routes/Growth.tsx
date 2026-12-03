@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { fmt } from "@/lib/money";
 import { clock } from "@/lib/time";
 import { Alert, Badge, Button, Field, Input, Segmented, Spinner } from "@/ui";
-import { api, ApiError, type CustomerDetail, type CustomersData, type GrowthSettings, type Segment, type TakeawayOrder, type TakeawayQueue } from "../api";
+import { api, ApiError, type CustomerDetail, type CustomersData, type GrowthSettings, type MemberRewards, type Segment, type TakeawayOrder, type TakeawayQueue } from "../api";
 import { confirmAsk } from "../components/Confirm";
 import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
@@ -226,6 +226,7 @@ function CustomerSheet({ id, owner, onClose, onForgotten }: { id: string | null;
             <dt className="text-ink-2">Visits</dt><dd className="tnum">{c.visit_count}</dd>
             <dt className="text-ink-2">WhatsApp offers</dt><dd>{c.marketing ? "Yes" : "No"}</dd>
           </dl>
+          <CustomerPoints id={c.id} />
           <div><h3 className="font-bold">Visits</h3>
             <ul className="mt-1 divide-y">{c.visits.map((v) => <li key={v.id} className="flex justify-between py-1.5"><span>{new Date(v.opened_at).toLocaleDateString("en-IN")} · {v.kind === "takeaway" ? "Takeaway" : "Dine-in"}</span><span className="tnum">{v.paid_paise ? fmt(v.paid_paise) : ""}</span></li>)}</ul></div>
           <div><h3 className="font-bold">Consent history</h3>
@@ -237,5 +238,31 @@ function CustomerSheet({ id, owner, onClose, onForgotten }: { id: string | null;
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** Points balance, rewards held, and a manual correction (always with a reason, in the ledger and audit log). */
+function CustomerPoints({ id }: { id: string }) {
+  const r = useApi<MemberRewards>(`/customers/${id}/loyalty`);
+  const [data, setData] = useState<MemberRewards | null>(null);
+  const [pts, setPts] = useState("");
+  const [reason, setReason] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  useEffect(() => { if (r.data) setData(r.data); }, [r.data]);
+  if (!data) return null;
+  return (
+    <div>
+      <h3 className="font-bold">Points and rewards</h3>
+      <p className="mt-1"><b className="tnum">{data.points}</b> points{data.rewards.length ? ` · holds ${data.rewards.map((w) => w.title).join(", ")}` : ""}</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-[8rem_1fr_auto]">
+        <Field label="Add or take off" name="pts" error={errors.points}>{(p) => <Input {...p} type="number" value={pts} onChange={(e) => setPts(e.target.value)} placeholder="+50 or -20" />}</Field>
+        <Field label="Reason" name="reason" error={errors.reason}>{(p) => <Input {...p} value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />}</Field>
+        <div className="flex items-end"><Button size="sm" variant="secondary" onClick={async () => {
+          setErrors({});
+          try { setData(await api<MemberRewards>(`/customers/${id}/points`, { body: { points: Number(pts), reason } })); setPts(""); setReason(""); toast("Points adjusted"); }
+          catch (e) { if (e instanceof ApiError) setErrors(Object.keys(e.fields).length ? e.fields : { points: e.message }); }
+        }}>Adjust</Button></div>
+      </div>
+    </div>
   );
 }

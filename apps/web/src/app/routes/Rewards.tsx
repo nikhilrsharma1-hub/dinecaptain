@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Gift, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { Gift, LogOut, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { fmt } from "@/lib/money";
 import { Alert, Button, Field, Input, Spinner } from "@/ui";
-import { api, ApiError, type Member, type MemberConfig } from "../api";
+import { api, ApiError, type Member, type MemberConfig, type MemberRewards } from "../api";
 import { confirmAsk } from "../components/Confirm";
 import { Monogram } from "../components/Monogram";
 import { Notice, useBrand } from "../live/GuestApp";
@@ -131,6 +131,7 @@ function Profile({ me, setMe, cfg, onSignedOut }: { me: Member; setMe: (m: Membe
         <p className="mt-1 text-sm"><b className="tnum">{me.visit_count}</b> {me.visit_count === 1 ? "visit" : "visits"} added{me.last_visit_at ? `, last on ${new Date(me.last_visit_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}</p>
         {cfg.join_offer && <p className="mt-2 text-sm">{cfg.join_offer}</p>}
       </div>
+      <MyRewards />
       <div>
         <h2 className="text-md font-bold">Your visits</h2>
         {me.visits.length === 0 ? <p className="mt-1 text-sm text-ink-2">At your table, tap “Add this visit to my rewards”. Takeaway orders are added by themselves.</p> : (
@@ -149,5 +150,64 @@ function Profile({ me, setMe, cfg, onSignedOut }: { me: Member; setMe: (m: Membe
         }}>Delete my details</Button>
       </div>
     </section>
+  );
+}
+
+/** Points, rewards to use (with their terms and expiry), offers to claim and what points buy. */
+function MyRewards() {
+  const [r, setR] = useState<MemberRewards | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { void api<MemberRewards>(`/public/members/rewards?host=${host()}`).then(setR).catch(() => undefined); }, []);
+  if (!r) return null;
+  const go = async (id: string, path: string, done: string) => {
+    setBusy(id);
+    try { setR(await api<MemberRewards>(`${path}?host=${host()}`, { method: "POST" })); toast(done); }
+    catch (e) { toast(e instanceof ApiError ? e.message : "Didn't work.", "crit"); }
+    setBusy(null);
+  };
+  const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return (
+    <div className="grid gap-5">
+      {r.program && <p className="flex items-center gap-2 text-lg font-bold"><Star size={18} className="text-brand" aria-hidden /><span className="tnum">{r.points}</span> points</p>}
+      <div>
+        <h2 className="text-md font-bold">Your rewards</h2>
+        {r.rewards.length === 0 ? <p className="mt-1 text-sm text-ink-2">No rewards to use right now.</p> : (
+          <ul className="mt-2 grid gap-2" aria-label="Your rewards">{r.rewards.map((w) => (
+            <li key={w.id} className="rounded-xl border border-brand/30 p-3">
+              <p className="font-semibold">{w.title}</p>
+              <p className="text-xs text-ink-2">{new Date(w.valid_from) > new Date() ? `From ${day(w.valid_from)} · ` : ""}Use by {day(w.valid_until)}{w.terms.min_order_paise ? ` · orders over ${fmt(w.terms.min_order_paise)}` : ""}{w.status === "reserved" ? " · on a bill now" : ""}</p>
+              <p className="mt-1 text-xs text-ink-2">At your table, ask for the bill, then tap “Use a reward”.</p>
+            </li>
+          ))}</ul>
+        )}
+      </div>
+      {r.offers.length > 0 && (
+        <div>
+          <h2 className="text-md font-bold">Offers for you</h2>
+          <ul className="mt-2 grid gap-2">{r.offers.map((o) => (
+            <li key={o.id} className="flex items-center justify-between gap-3 rounded-xl bg-brand-soft p-3">
+              <span><span className="block font-semibold">{o.title}</span><span className="text-xs text-ink-2">{o.description || (o.claim_mode === "next_visit" ? "Use from your next visit" : "Use straight away")}, within {o.valid_days} days</span></span>
+              <Button size="sm" disabled={busy === o.id} onClick={() => void go(o.id, `/public/members/offers/${o.id}/claim`, "Added to your rewards")}>Claim</Button>
+            </li>
+          ))}</ul>
+        </div>
+      )}
+      {r.catalogue.length > 0 && (
+        <div>
+          <h2 className="text-md font-bold">Use your points</h2>
+          <ul className="mt-2 divide-y text-sm">{r.catalogue.map((c) => (
+            <li key={c.id} className="flex items-center justify-between gap-3 py-2">
+              <span>{c.title} <span className="text-ink-2">· {c.points_cost} points</span></span>
+              <Button size="sm" variant="secondary" disabled={busy === c.id || r.points < c.points_cost} onClick={() => void go(c.id, `/public/members/catalogue/${c.id}/buy`, "Reward added. Use it on your next bill.")}>{r.points < c.points_cost ? `${c.points_cost - r.points} to go` : "Get it"}</Button>
+            </li>
+          ))}</ul>
+        </div>
+      )}
+      {r.history.length > 0 && (
+        <details className="text-sm"><summary className="cursor-pointer font-semibold">Points history</summary>
+          <ul className="mt-2 divide-y">{r.history.map((h, i) => <li key={i} className="flex justify-between py-1.5"><span>{({ earn: "Earned", redeem: "Used", expire: "Expired", reverse: "Refund", adjust: "Adjusted", bonus: "Bonus" } as Record<string, string>)[h.kind] ?? h.kind}{h.reason ? ` · ${h.reason}` : ""}</span><span className="tnum">{h.points > 0 ? `+${h.points}` : h.points}</span></li>)}</ul>
+        </details>
+      )}
+    </div>
   );
 }

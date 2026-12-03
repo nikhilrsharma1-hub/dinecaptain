@@ -18,6 +18,7 @@ import { ConfirmHost } from "./components/Confirm";
 import { Toasts } from "./components/Toasts";
 import { Choose } from "./routes/Choose";
 import { CustomersPage, TakeawayQueuePage } from "./routes/Growth";
+import { OffersPage } from "./routes/Offers";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
 import { RewardsPage } from "./routes/Rewards";
 import { PickupStatusPage, TakeawayOrderPage } from "./routes/Takeaway";
@@ -148,6 +149,7 @@ const router = createBrowserRouter([
             { path: "floor", element: <Floor /> },
             { path: "qr", element: <QrKitPage /> },
             { path: "customers", element: <CustomersPage /> },
+            { path: "offers", element: <OffersPage /> },
             { path: "reports", element: <Reports /> },
           ] },
           { path: "menu", element: <Menu /> },

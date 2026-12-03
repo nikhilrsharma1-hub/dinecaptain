@@ -29,6 +29,7 @@ from .routers import (
     kds,
     members,
     menu,
+    offers,
     operator,
     ops,
     payments,
@@ -197,6 +198,7 @@ def create_app() -> FastAPI:
         qrkit.router,
         members.router,
         takeaway.router,
+        offers.router,
         domains.internal,
     ):
         app.include_router(r)

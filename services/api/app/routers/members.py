@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import text
 
-from .. import live
+from .. import live, loyalty
 from ..audit import audit
 from ..config import get_settings
 from ..db import tx
@@ -215,6 +215,7 @@ async def confirm(body: MemberConfirmIn, p: Principal = Depends(current_principa
                 )
             ).scalar_one()
             await audit(conn, tid, p.user_id, "customer.joined", str(customer), {"method": "staff"})
+            await loyalty.welcome(conn, tid, customer)  # live "new member" offers, e.g. a free starter next visit
         await record_consent(conn, tid, customer, bool(pending.get("marketing")), "guest_app")
         await conn.execute(
             text("update customer_challenges set verified_at = now(), verified_by = :u where id = :i"), {"i": c.id, "u": p.user_id}
