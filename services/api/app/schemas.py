@@ -301,3 +301,65 @@ class CancelItemIn(In):
 class AdvanceIn(In):
     to: Literal["preparing", "ready"]
     station_id: uuid.UUID | None = None
+
+
+# ---------- phase 4: checkout ----------
+
+
+class DiscountIn(In):
+    kind: Literal["percent", "amount"]
+    value: int = Field(ge=0, le=100_000_000)  # percent: basis points (1000 = 10%); amount: paise
+    reason: str = Field(default="", max_length=200)
+
+    @field_validator("value")
+    @classmethod
+    def _pct(cls, v: int, info):
+        if info.data.get("kind") == "percent" and v > 10000:
+            raise ValueError("A discount can't be more than 100%.")
+        return v
+
+
+class ReasonIn(In):
+    reason: str = Field(min_length=2, max_length=200)
+
+
+class CloseIn(In):
+    reason: str = Field(default="", max_length=200)
+
+
+class PaymentIn(In):
+    method: Literal["cash", "upi", "card"]
+    amount_paise: int = Field(gt=0, le=1_000_000_000)
+    tip_paise: int = Field(default=0, ge=0, le=100_000_000)
+    idempotency_key: str = Field(min_length=8, max_length=80)
+    label: str = Field(default="", max_length=60)
+
+
+class GuestPaymentIn(In):
+    amount_paise: int = Field(gt=0, le=1_000_000_000)
+    tip_paise: int = Field(default=0, ge=0, le=100_000_000)
+    idempotency_key: str = Field(min_length=8, max_length=80)
+    label: str = Field(default="", max_length=60)
+
+
+class RefundIn(In):
+    amount_paise: int = Field(ge=0, le=1_000_000_000)
+    tip_paise: int = Field(default=0, ge=0, le=100_000_000)
+    reason: str = Field(min_length=2, max_length=200)
+
+
+class ShiftOpenIn(In):
+    opening_cash_paise: int = Field(ge=0, le=1_000_000_000)
+
+
+class ShiftCloseIn(In):
+    counted_cash_paise: int = Field(ge=0, le=1_000_000_000)
+    note: str = Field(default="", max_length=300)
+
+
+class SandboxOutcomeIn(In):
+    outcome: Literal["success", "failure"]
+
+
+class AskIn(In):
+    question: Literal["attention", "sales", "waiting", "kitchen", "team"]

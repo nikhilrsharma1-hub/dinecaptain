@@ -2,9 +2,14 @@ import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation, useRouteError } from "react-router";
 import { Button, Logo, Spinner } from "@/ui";
 import { AppLayout } from "./components/AppLayout";
+import { Billing } from "./live/Billing";
 import { GuestApp } from "./live/GuestApp";
 import { Kitchen } from "./live/Kitchen";
 import { LiveFloor } from "./live/LiveFloor";
+import { Operator } from "./live/Operator";
+import { Receipt } from "./live/Receipt";
+import { Reports } from "./live/Reports";
+import { SandboxPay } from "./live/SandboxPay";
 import { WaiterApp } from "./live/WaiterApp";
 import { ConfirmHost } from "./components/Confirm";
 import { Toasts } from "./components/Toasts";
@@ -46,7 +51,7 @@ function Root() {
 }
 
 const LEADS = ["owner", "manager", "captain"];
-const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS };
+const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"] };
 
 function RequireWorkspace({ managers, only, children }: { managers?: boolean; only?: keyof typeof ROLES; children?: ReactNode }) {
   const me = useSession((s) => s.me);
@@ -114,14 +119,19 @@ const router = createBrowserRouter([
             { path: "setup/brand", element: <SetupBrand /> },
             { path: "staff", element: <Staff /> },
             { path: "floor", element: <Floor /> },
+            { path: "reports", element: <Reports /> },
           ] },
           { path: "menu", element: <Menu /> },
           { path: "live", element: <RequireWorkspace only="leads"><LiveFloor /></RequireWorkspace> },
+          { path: "operator", element: <RequireWorkspace only="leads"><Operator /></RequireWorkspace> },
+          { path: "billing", element: <RequireWorkspace only="desk"><Billing /></RequireWorkspace> },
         ],
       },
       { path: "staff", element: <RequireWorkspace only="floor"><WaiterApp /></RequireWorkspace> },
       { path: "kds", element: <RequireWorkspace only="kitchen"><Kitchen /></RequireWorkspace> },
+      { path: "receipt/:billId", element: <RequireWorkspace only="floor"><Receipt /></RequireWorkspace> },
       { path: "t/:token", element: <GuestApp /> },
+      { path: "pay/sandbox/:ref", element: <SandboxPay /> },
       { path: "prototype", element: <Suspense fallback={<Splash />}><Prototype /></Suspense> },
       { path: "*", element: <ErrorPage /> },
     ],

@@ -11,7 +11,7 @@ import { Chairs, NameDialog } from "../routes/Floor";
 import { toast } from "../toast";
 import { TASK_LABEL } from "./order";
 import { useLive, useTick } from "./useLive";
-import { STATE_LABEL, TASK_ICON, TableSheet } from "./WaiterApp";
+import { CloseUnpaid, settled, STATE_LABEL, TASK_ICON, TableSheet } from "./WaiterApp";
 
 const W = 1200, H = 800;
 const SHAPE: Record<TableState, string> = {
@@ -31,6 +31,7 @@ export function LiveFloor() {
   const [section, setSection] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [cancel, setCancel] = useState<{ id: string; name: string } | null>(null);
+  const [closing, setClosing] = useState<BoardTable | null>(null);
   const board = live.data;
   if (!board) return <Page title="Live floor"><Loading error={live.error} /></Page>;
 
@@ -137,9 +138,12 @@ export function LiveFloor() {
         onCancelItem={setCancel}
         onClose2={async (t: BoardTable) => {
           setDetail(null);
+          if (!settled(t)) { setClosing(t); return; }
           if (!(await confirmAsk({ title: `Close table ${t.label}?`, body: "The guests' phones are signed out of this table and it goes to the reset list.", cta: "Close table" }))) return;
           await act(`/ops/sessions/${t.session!.id}/close`, undefined, `Table ${t.label} closed`);
         }} />
+      {closing && <CloseUnpaid table={closing} onClose={() => setClosing(null)}
+        onSubmit={async (reason) => { const t = closing; setClosing(null); await act(`/ops/sessions/${t.session!.id}/close`, { reason }, `Table ${t.label} closed`); }} />}
       <NameDialog open={!!cancel} title={`Cancel ${cancel?.name ?? ""}?`} label="Reason" placeholder="e.g. guest changed their mind" cta="Cancel dish"
         onClose={() => setCancel(null)}
         onSubmit={async (reason) => { const c = cancel!; setCancel(null); await act(`/ops/items/${c.id}/cancel`, { reason }, `${c.name} cancelled`); }} />

@@ -6,13 +6,13 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
-from .. import live
+from .. import billing, live
 from ..audit import audit
 from ..db import tx
 from ..deps import Principal, current_principal
 from ..errors import ApiError, not_found
 from ..events import emit, stream
-from ..schemas import CancelItemIn, StaffOrderIn
+from ..schemas import CancelItemIn, CloseIn, StaffOrderIn
 from .floor import TABLE_COLS, current_outlet
 
 router = APIRouter(prefix="/api/v1/ops", tags=["ops"])
@@ -89,7 +89,9 @@ async def board_payload(conn, p: Principal) -> dict:
                 **t,
                 "state": state,
                 "level": (n.level or 0) if n else 0,
-                "session": {"id": s["id"], "opened_at": s["opened_at"], "orders": t_orders, "bill": live.bill(t_orders)} if s else None,
+                "session": {"id": s["id"], "opened_at": s["opened_at"], "orders": t_orders, "bill": await billing.bill_view(conn, s["id"])}
+                if s
+                else None,
             }
         )
     return {
@@ -229,10 +231,10 @@ async def cancel_item(item_id: uuid.UUID, body: CancelItemIn, p: Principal = Dep
 
 
 @router.post("/sessions/{session_id}/close")
-async def close(session_id: uuid.UUID, p: Principal = Depends(current_principal)):
-    """Free the table once the guests have left. Payment arrives with checkout; until then this is a lead's call."""
-    tid = p.require_role(*live.LEADS)
+async def close(session_id: uuid.UUID, body: CloseIn | None = None, p: Principal = Depends(current_principal)):
+    """Free the table once the guests have left. Paid tables: anyone on the floor. Unpaid: a lead, with a reason."""
+    tid = p.require_role(*live.FLOOR, "cashier")
     async with tx(tid, p.user_id) as conn:
-        await live.close_session(conn, tid, session_id, p.user_id)
+        await live.close_session(conn, tid, session_id, p.user_id, p.role, body.reason if body else "")
         await audit(conn, tid, p.user_id, "session.closed", str(session_id))
         return await board_payload(conn, p)

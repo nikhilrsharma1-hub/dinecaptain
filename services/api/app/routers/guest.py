@@ -7,14 +7,14 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 
-from .. import live
+from .. import billing, live
 from ..config import get_settings
 from ..db import tx
 from ..deps import client_ip
 from ..errors import ApiError
 from ..events import stream
 from ..ratelimit import hit
-from ..schemas import GuestRequestIn, GuestSessionIn, OrderIn
+from ..schemas import GuestPaymentIn, GuestRequestIn, GuestSessionIn, OrderIn
 from ..security import token_hash
 
 router = APIRouter(prefix="/api/v1/guest", tags=["guest"])
@@ -91,7 +91,7 @@ async def state(conn, g: Guest) -> dict:
             for o in orders
         ],
         "requests": [dict(x) for x in requests],
-        "bill": live.bill(orders),
+        "bill": await billing.bill_view(conn, g.session_id) | {"online": get_settings().online_payments},
         "now": datetime.now(UTC),
     }
 
@@ -147,6 +147,30 @@ async def request_service(body: GuestRequestIn, g: Guest = Depends(current_guest
     async with tx(g.tenant_id) as conn:
         await live.create_task(conn, g.tenant_id, g.outlet_id, g.table_id, body.kind, "guest", session_id=g.session_id, note=body.note)
         return await state(conn, g)
+
+
+@router.post("/bill")
+async def ask_to_pay(g: Guest = Depends(current_guest)):
+    """The guest is ready to pay: freeze the bill so it can be settled from the phone or at the table."""
+    async with tx(g.tenant_id) as conn:
+        await billing.issue(conn, g.tenant_id, g.session_id, None)
+        return await state(conn, g)
+
+
+@router.post("/payments", status_code=201)
+async def pay(body: GuestPaymentIn, g: Guest = Depends(current_guest)):
+    """Start an online payment for all or part of the bill. Returns where to send the guest to pay."""
+    hit("guest_pay", str(g.session_id), 10, 60)
+    async with tx(g.tenant_id) as conn:
+        bill = await billing.live_bill(conn, g.session_id)
+        if bill is None:
+            raise ApiError(409, "no_bill", "Ask for the bill first.")
+        qr = (await conn.execute(text("select qr_token from dining_tables where id = :t"), {"t": g.table_id})).scalar_one()
+        pay = await billing.start_payment(
+            conn, g.tenant_id, bill.id, method="online", amount=body.amount_paise, tip=body.tip_paise, key=body.idempotency_key,
+            source="guest", user_id=None, label=body.label, return_path=f"/t/{qr}?tab=bill",
+        )  # fmt: skip
+        return {"checkout_path": f"/pay/sandbox/{pay['provider_ref']}", "status": pay["status"]}
 
 
 @router.get("/events")

@@ -1,39 +1,5 @@
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { axe, PASSWORD, signUp, uid } from "./helpers";
-
-/** Call the API as the signed-in person in this page (cookies + CSRF header), to set a restaurant up quickly. */
-async function call<T = any>(page: Page, method: "post" | "put" | "get", path: string, data?: unknown): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const csrf = (await page.context().cookies()).find((c) => c.name === "dc_csrf")?.value ?? "";
-  const r = await page.request[method](`/api/v1${path}`, method === "get" ? {} : { data, headers: { "x-csrf-token": decodeURIComponent(csrf) } });
-  expect(r.ok(), `${method} ${path}: ${await r.text()}`).toBeTruthy();
-  return r.json();
-}
-
-async function restaurant(page: Page, tag: string) {
-  await signUp(page, "Asha Rao", `live.${tag}@example.com`, `Coastal Table ${tag}`);
-  const floor = await call(page, "post", "/sections", { name: "Indoor" });
-  const tables = (await call(page, "post", "/tables/bulk", { section_id: floor.sections[0].id, count: 3 })).tables;
-  const station = (await call(page, "post", "/stations", { name: "Tandoor" }))[0].id;
-  const cat = (await call(page, "post", "/menu/categories", { name: "Starters" })).categories[0].id;
-  await call(page, "post", "/menu/items", {
-    category_id: cat, name: "Paneer tikka", description: "Charred cottage cheese, mint chutney", price_paise: 32000, station_id: station, allergens: ["dairy"],
-    modifier_groups: [{ name: "Spice level", min_select: 1, max_select: 1, options: [{ name: "Mild" }, { name: "Extra hot", price_delta_paise: 2000 }] }],
-  });
-  await call(page, "post", "/menu/items", { category_id: cat, name: "Masala papad", price_paise: 9000, station_id: station, prep_minutes: 5 });
-  await call(page, "post", "/menu/publish");
-  const qr = (await call<{ path: string }>(page, "get", `/tables/${tables[0].id}/qr`)).path;
-  return { qr, tables };
-}
-
-/** A teammate signed in on their own device. */
-async function teammate(browser: Browser, owner: Page, role: string, name: string, opts: Parameters<Browser["newContext"]>[0]): Promise<{ ctx: BrowserContext; page: Page }> {
-  const invite = await call<{ link: string }>(owner, "post", "/staff/invites", { email: `${role}.${uid()}@example.com`, role });
-  const ctx = await browser.newContext(opts);
-  const page = await ctx.newPage();
-  const r = await page.request.post("/api/v1/invites/accept", { data: { token: invite.link.split("token=")[1], full_name: name, password: PASSWORD } });
-  expect(r.ok(), await r.text()).toBeTruthy();
-  return { ctx, page };
-}
+import { expect, test, type Browser } from "@playwright/test";
+import { axe, restaurant, teammate, uid } from "./helpers";
 
 test("guest orders from the table, kitchen cooks, waiter serves, manager closes the table", async ({ page, browser }, info) => {
   test.setTimeout(120_000);
@@ -125,8 +91,15 @@ test("guest orders from the table, kitchen cooks, waiter serves, manager closes 
   await page.getByRole("button", { name: /^Table T01, Dining/ }).click();
   await expect(page.getByRole("dialog").getByText("Allergy: Peanut allergy")).toBeVisible();
   await axe(page, "live table");
+  await expect(page.getByRole("dialog").getByText("Total so far")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Close table" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Close table" }).click();
+  // Nothing has been paid, so closing needs a reason, which goes on record.
+  const unpaid = page.getByRole("dialog", { name: "Close table T01 without full payment?" });
+  await expect(unpaid.getByText(/₹546 hasn't been paid/)).toBeVisible();
+  await expect(unpaid.getByRole("button", { name: "Close unpaid" })).toBeDisabled();
+  await unpaid.getByLabel("Reason").fill("Guests left; owner's table");
+  await axe(page, "close unpaid");
+  await unpaid.getByRole("button", { name: "Close unpaid" }).click();
   await expect(page.getByRole("button", { name: /^Table T01, Needs reset/ })).toBeVisible();
   await expect(guest.getByRole("heading", { name: "Thank you for visiting" })).toBeVisible();
   await axe(guest, "guest ended");

@@ -69,5 +69,25 @@ Full reasoning, risks and open decisions are in the planning doc shared in the p
 Known limits, on purpose for now:
 
 - Table QR codes are static. Someone who photographed one could open a visit remotely. Mitigations today: closing a table cuts off every phone, a new visit needs an explicit tap, and managers can rotate a table's QR. A "confirm first order" switch is planned with the expansion phase.
-- Closing a table does not take payment yet. That arrives with checkout in phase 4.
 - Rate limits and the event hub are per API process. Both move to Redis when the API runs more than one process (pg_notify already reaches every process).
+
+## Phase 4: checkout and E-Operator (done)
+
+- [x] Migration 0004: bills, payments, refunds, cashier (till) shifts. RLS on every table. Money is integer paise throughout.
+- [x] Bills are frozen when issued: lines, tax per line and totals are stored, and the invoice number (`INV-000001`, per outlet, no gaps from races) is assigned then. Ordering stops once a bill is issued; cancelling the bill (owner or manager, with a reason, only before any payment) reopens the table.
+- [x] Discounts by percent or amount (owner or manager, with a reason), spread across lines so GST is charged on the discounted value and the parts always add up.
+- [x] Payments: cash, UPI and card are recorded by staff after their own terminal confirms; any number of part payments; tips are kept apart from sales. Every payment carries an idempotency key, so a double tap or a retry never charges twice.
+- [x] Online payment from the guest's phone through a built-in test gateway: equal split by people, optional tip, hosted pay page, signed webhook (HMAC-SHA256), duplicate and wrong-amount events rejected. An in-progress payment holds its share for 15 minutes so two people can't both pay the same part.
+- [x] Refunds (bill part and tip part separately, with a reason) reopen the balance. Closing a table that still owes money needs a lead and a reason and is written to the audit log.
+- [x] Cashier desk at `/app/billing`, printable receipt at `/receipt/<bill>`, till shifts with opening float, expected cash, count and difference; the closing report is stored as it was.
+- [x] Daily report at `/app/reports`: sales and tips by method, bills, discounts, refunds, sales by hour, most ordered dishes, kitchen and response times. Built from recorded payments and confirmed orders only.
+- [x] E-Operator at `/app/operator`: a briefing, five fixed questions and a 24 hour timeline. Every sentence is built by rules from records and names its source. No language model is involved, and it never says something happened unless a person confirmed it in the app.
+- [x] Tests: 9 more API tests (rounding, split payments, unpaid close, webhook signature / duplicate / mismatch, refund and void, till and report, isolation, E-Operator) and two more browser flows (split bill paid online plus cash through to the till and report; declined payment), with axe checks in light and dark.
+
+Known limits, on purpose for now:
+
+- **No real money moves yet.** The test gateway is clearly labelled as test mode and is switched off when `DC_ENV=production`. A real provider (for example Razorpay or Cashfree) plugs in behind the same payment and webhook code once the restaurant's merchant account and keys exist. That needs the owner's account, so it is an open decision.
+- Card and UPI at the desk are recorded by hand after the restaurant's own terminal confirms. Terminal integration depends on the provider chosen.
+- Receipts print through the browser. Direct thermal printer support (ESC/POS) is planned with the expansion phase.
+- E-Operator reads app records only. Camera signals join in phase 5.
+- The rules for what E-Operator flags (targets, thresholds) are fixed in code. An editor for house rules is planned with the expansion phase.
