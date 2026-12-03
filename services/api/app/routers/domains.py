@@ -225,6 +225,10 @@ async def remove_domain(domain_id: uuid.UUID, p: Principal = Depends(current_pri
 @internal.get("/tls-ask")
 async def tls_ask(domain: str = Query(max_length=253)):
     """For the web server only (it is not reachable from outside): may a certificate be issued for this hostname?"""
+    host = domain.strip().lower().rstrip(".")
+    # The platform's own address is always allowed: the web server asks about it too.
+    if host == get_settings().public_app_url.split("://")[-1].split("/")[0].split(":")[0].lower():
+        return Response(status_code=200)
     async with tx() as conn:
-        ok = (await conn.execute(text("select app.host_is_live(:h)"), {"h": domain.strip().lower().rstrip(".")})).scalar_one()
+        ok = (await conn.execute(text("select app.host_is_live(:h)"), {"h": host})).scalar_one()
     return Response(status_code=200 if ok else 403)

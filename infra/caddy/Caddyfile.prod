@@ -1,6 +1,8 @@
 # Production: HTTPS for the platform address, each restaurant's included address, and verified custom domains.
 {
 	email {$ACME_EMAIL}
+	# Empty in production. A test install sets this to "local_certs" to use self-made certificates.
+	{$CADDY_GLOBAL_EXTRA}
 	# Before asking for a certificate for any other hostname, the API must confirm it is a live restaurant address.
 	# Without this, anyone could point a domain here and make the server request certificates for it.
 	on_demand_tls {
