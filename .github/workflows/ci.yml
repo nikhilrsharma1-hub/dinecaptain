@@ -29,9 +29,15 @@ jobs:
       - name: Backup and restore drill (encrypted backup of the test database, restored and checked)
         working-directory: .
         run: |
+          sudo apt-get install -y -qq age >/dev/null
           # Client tools must match the server's version (16): a newer pg_restore sends settings 16 doesn't know.
-          sudo apt-get install -y -qq age postgresql-client-16 >/dev/null
-          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          # The runner does not offer the 16 client, so use the tools inside the database container itself.
+          mkdir -p "$RUNNER_TEMP/pg16"
+          for tool in psql pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec docker exec -i %s %s "$@"\n' "${{ job.services.postgres.id }}" "$tool" > "$RUNNER_TEMP/pg16/$tool"
+            chmod +x "$RUNNER_TEMP/pg16/$tool"
+          done
+          export PATH="$RUNNER_TEMP/pg16:$PATH"
           age-keygen -o "$RUNNER_TEMP/backup-key.txt"
           export BACKUP_AGE_RECIPIENT="$(grep -o 'age1.*' "$RUNNER_TEMP/backup-key.txt" | head -1)" BACKUP_AGE_IDENTITY="$RUNNER_TEMP/backup-key.txt"
           export BACKUP_PG_URL=postgresql://postgres:postgres@localhost:5432 DB_NAME=dinecaptain_test BACKUP_DIR="$RUNNER_TEMP/backups"
