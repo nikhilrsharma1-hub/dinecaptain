@@ -64,7 +64,10 @@ async def mint_guest_token(conn, tid: uuid.UUID, session_id: uuid.UUID) -> str:
     return token
 
 
-async def close_session(conn, tid: uuid.UUID, session_id: uuid.UUID, user_id: uuid.UUID) -> None:
+async def close_session(conn, tid: uuid.UUID, session_id: uuid.UUID, user_id: uuid.UUID, role: str | None, reason: str = "") -> None:
+    """Free a table. Once the bill is paid anyone on the floor may do it; closing an unpaid table is a lead's call, with a reason."""
+    from . import billing  # billing builds on this module
+
     s = (
         await conn.execute(
             text("select id, table_id, outlet_id from dining_sessions where id = :id and status = 'open' for update"), {"id": session_id}
@@ -72,6 +75,10 @@ async def close_session(conn, tid: uuid.UUID, session_id: uuid.UUID, user_id: uu
     ).first()
     if s is None:
         raise not_found("This table isn't occupied.")
+    bill = await billing.bill_view(conn, session_id)
+    settled = bill["status"] == "paid" or bill["total_paise"] == 0
+    if not settled and role not in LEADS:
+        raise ApiError(403, "unpaid", "This table hasn't paid yet. Take payment first, or ask a manager to close it.")
     busy = (
         await conn.execute(
             text(
@@ -86,6 +93,16 @@ async def close_session(conn, tid: uuid.UUID, session_id: uuid.UUID, user_id: uu
             409,
             "kitchen_busy",
             f"The kitchen is still preparing {busy} {'dish' if busy == 1 else 'dishes'} for this table. Finish or cancel them first.",
+        )
+    if not settled:
+        if len(reason.strip()) < 2:
+            raise ApiError(
+                422, "reason_required", "Say why this table is being closed without full payment.", {"reason": "Enter a reason."}
+            )
+        from .audit import audit
+
+        await audit(
+            conn, tid, user_id, "session.closed_unpaid", str(session_id), {"balance_paise": bill["balance_paise"], "reason": reason.strip()}
         )
     await conn.execute(
         text(
@@ -191,6 +208,8 @@ async def place_order(
             raise ApiError(409, "duplicate_request", "This order was already sent. Refresh and try again.")
         return prior.id, False
 
+    if (await conn.execute(text("select 1 from bills where session_id = :s and status <> 'void'"), {"s": session_id})).first():
+        raise ApiError(409, "bill_issued", "The bill for this table has been issued. Ask a member of staff to reopen it to order more.")
     menu = await live_menu(conn, outlet_id)
     by_id = {i["id"]: i for c in menu["categories"] for i in c["items"]}
     stations = {str(r.id): r.name for r in (await conn.execute(text("select id, name from stations where archived_at is null"))).all()}

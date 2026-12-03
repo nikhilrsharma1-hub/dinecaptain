@@ -35,7 +35,15 @@ class Settings(BaseSettings):
     outbox_worker: bool = True
     # Background loop that escalates unanswered floor tasks. Off in tests (they tick it by hand).
     scheduler: bool = True
+    # Online payments. `sandbox` is a built-in test gateway (no real money) and never runs in production.
+    # A real provider is added once the restaurant's merchant account exists.
+    payment_provider: Literal["none", "sandbox"] = "sandbox"
+    payment_webhook_secret: str = "dev-only-sandbox-secret"  # noqa: S105 - placeholder for the test gateway; set a real one per environment
     cors_origins: list[str] = Field(default_factory=list)
+
+    @property
+    def online_payments(self) -> bool:
+        return self.payment_provider == "sandbox" and self.env != "production"
 
     @property
     def is_prod(self) -> bool:

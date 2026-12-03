@@ -76,7 +76,12 @@ async def test_guest_scans_and_orders_with_server_side_prices(client, new_client
     line = state["orders"][0]["items"][0]
     # (320 + 90) x 2 = 820.00, plus 5% tax = 41.00
     assert line["unit_price_paise"] == 41000 and [m["name"] for m in line["modifiers"]] == ["Hot", "Extra paneer"]
-    assert state["bill"] == {"subtotal_paise": 82000, "tax_paise": 4100, "total_paise": 86100}
+    assert {k: state["bill"][k] for k in ("subtotal_paise", "tax_paise", "total_paise", "status")} == {
+        "subtotal_paise": 82000,
+        "tax_paise": 4100,
+        "total_paise": 86100,
+        "status": "open",
+    }
     assert state["orders"][0]["number"] == 1 and state["orders"][0]["allergy_note"] == "No nuts please"
 
     # The same request again (a retry on a bad connection) must not order twice.

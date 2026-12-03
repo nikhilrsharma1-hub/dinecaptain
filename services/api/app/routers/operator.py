@@ -1,0 +1,327 @@
+"""E-Operator: a plain-language read of what the system has recorded. Rules, not a model.
+
+Every sentence is built from confirmed records (orders, tasks, payments) and says where it came from.
+It never claims something was done unless a person confirmed it in the app.
+"""
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import text
+
+from .. import billing, live
+from ..db import tx
+from ..deps import Principal, current_principal
+from ..schemas import AskIn
+from .floor import current_outlet
+
+router = APIRouter(prefix="/api/v1/operator", tags=["operator"])
+
+KIND = {"call_waiter": "a waiter", "water": "water", "bill": "the bill", "serve": "food to be served", "clean": "a reset", "other": "help"}
+
+
+def _mins(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s} seconds" if s < 90 else f"{round(s / 60)} minutes"
+
+
+def _rupees(paise: int) -> str:
+    return f"₹{paise / 100:,.2f}".removesuffix(".00")
+
+
+def _n(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+async def facts(conn) -> dict:
+    outlet = await current_outlet(conn)
+    tables = (
+        await conn.execute(
+            text(
+                "select count(*)::int total, count(*) filter (where exists (select 1 from dining_sessions s where s.table_id = t.id and s.status = 'open'))::int occupied "
+                "from dining_tables t where t.archived_at is null and t.active"
+            )
+        )
+    ).one()
+    tasks = (
+        (
+            await conn.execute(
+                text(
+                    "select t.kind, t.status, t.escalation_level, extract(epoch from now() - t.created_at) age, dt.label, coalesce(pr.full_name, '') who "
+                    "from tasks t join dining_tables dt on dt.id = t.table_id left join profiles pr on pr.user_id = coalesce(t.acked_by, t.primary_user) "
+                    "where t.status in ('open', 'acked') order by t.created_at"
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    tickets = (
+        (
+            await conn.execute(
+                text(
+                    "select o.number, dt.label, extract(epoch from now() - o.created_at) age, max(oi.prep_minutes) target, sum(oi.qty)::int dishes "
+                    "from order_items oi join orders o on o.id = oi.order_id join dining_tables dt on dt.id = o.table_id "
+                    "where oi.status in ('queued', 'preparing') group by o.id, o.number, dt.label, o.created_at order by o.created_at"
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    day = (
+        await conn.execute(
+            text("select ((now() at time zone timezone)::date::timestamp at time zone timezone) a from outlets where id = :o"),
+            {"o": outlet},
+        )
+    ).scalar_one()
+    sales = await billing.takings(conn, "x.at >= :a", {"a": day})
+    unpaid = (
+        await conn.execute(
+            text(
+                "select count(*)::int n, coalesce(sum(b.total_paise - coalesce((select sum(p.amount_paise) from payments p where p.bill_id = b.id "
+                "and p.status = 'succeeded'), 0)), 0)::int owed, min(extract(epoch from now() - b.issued_at)) oldest from bills b where b.status = 'issued'"
+            )
+        )
+    ).one()
+    sold_out = (
+        await conn.execute(
+            text("select coalesce(array_agg(name order by name), '{}') from menu_items where archived_at is null and not available")
+        )
+    ).scalar_one()
+    orders = (await conn.execute(text("select count(*)::int from orders where created_at >= :a"), {"a": day})).scalar_one()
+    return {
+        "tables": tables, "tasks": [dict(t) for t in tasks], "tickets": [dict(t) for t in tickets], "sales": sales, "unpaid": unpaid,
+        "sold_out": list(sold_out), "orders": orders,
+    }  # fmt: skip
+
+
+def line(level: str, text_: str, source: str, link: str | None = None) -> dict:
+    return {"level": level, "text": text_, "source": source, "link": link}
+
+
+def waiting_lines(f: dict) -> list[dict]:
+    out = []
+    for t in f["tasks"]:
+        if t["kind"] == "clean":
+            continue
+        who = t["who"] or "the floor team"
+        if t["status"] == "open":
+            level = "critical" if t["escalation_level"] >= 2 else "attention"
+            stage = ["sent to " + who, "reminder sent to " + who, "passed to the backup", "passed to the captain"][t["escalation_level"]]
+            out.append(
+                line(
+                    level,
+                    f"Table {t['label']} asked for {KIND[t['kind']]} {_mins(t['age'])} ago. Task {stage}; nobody has taken it yet.",
+                    "Floor tasks",
+                    "/app/live",
+                )
+            )
+        else:
+            out.append(
+                line(
+                    "normal",
+                    f"Table {t['label']} asked for {KIND[t['kind']]}. {who} took it and hasn't marked it done yet.",
+                    "Floor tasks",
+                    "/app/live",
+                )
+            )
+    return out
+
+
+def kitchen_lines(f: dict) -> list[dict]:
+    late = [t for t in f["tickets"] if t["age"] > t["target"] * 60]
+    out = [
+        line("critical" if t["age"] > t["target"] * 90 else "attention",
+             f"Order #{t['number']} for table {t['label']} has been in the kitchen {_mins(t['age'])}, past its {t['target']} minute target.", "Kitchen display", "/kds")
+        for t in late
+    ]  # fmt: skip
+    cooking = sum(t["dishes"] for t in f["tickets"])
+    if cooking and not late:
+        out.append(
+            line(
+                "normal",
+                f"The kitchen is working on {_n(cooking, 'dish', 'dishes')} across {_n(len(f['tickets']), 'order')}, all within target.",
+                "Kitchen display",
+                "/kds",
+            )
+        )
+    return out
+
+
+def money_lines(f: dict) -> list[dict]:
+    s, u = f["sales"], f["unpaid"]
+    out = []
+    if u.n:
+        level = "attention" if (u.oldest or 0) > 900 else "normal"
+        out.append(
+            line(level, f"{_n(u.n, 'bill')} issued and not fully paid yet, {_rupees(u.owed)} outstanding.", "Billing", "/app/billing")
+        )
+    if s["sales_paise"] or f["orders"]:
+        by = ", ".join(f"{k} {_rupees(v['amount_paise'])}" for k, v in s["by_method"].items() if v["amount_paise"])
+        out.append(
+            line(
+                "normal",
+                f"Recorded sales today: {_rupees(s['sales_paise'])} from {_n(f['orders'], 'order')}" + (f" ({by})." if by else "."),
+                "Payments",
+                "/app/reports",
+            )
+        )
+    return out
+
+
+def briefing_lines(f: dict) -> list[dict]:
+    t = f["tables"]
+    out = waiting_lines(f) + kitchen_lines(f)
+    resets = sum(1 for x in f["tasks"] if x["kind"] == "clean")
+    if resets:
+        out.append(line("normal", f"{_n(resets, 'table')} waiting to be cleared and reset.", "Floor tasks", "/app/live"))
+    out += money_lines(f)
+    out.append(line("normal", f"{t.occupied} of {_n(t.total, 'table')} occupied.", "Dining sessions", "/app/live"))
+    if f["sold_out"]:
+        out.append(
+            line(
+                "normal",
+                f"Marked sold out: {', '.join(f['sold_out'][:6])}{' and more' if len(f['sold_out']) > 6 else ''}.",
+                "Menu",
+                "/app/menu",
+            )
+        )
+    out.append(
+        line(
+            "normal",
+            "Cameras aren't connected yet, so nothing here comes from video. Everything above is from what guests and staff did in the app.",
+            "System",
+        )
+    )
+    order = {"critical": 0, "attention": 1, "normal": 2}
+    return sorted(out, key=lambda x: order[x["level"]])
+
+
+@router.get("/briefing")
+async def briefing(p: Principal = Depends(current_principal)):
+    tid = p.require_role(*live.LEADS)
+    async with tx(tid, p.user_id) as conn:
+        f = await facts(conn)
+    lines = briefing_lines(f)
+    urgent = sum(1 for x in lines if x["level"] != "normal")
+    if f["tables"].total == 0:
+        headline = "Add your tables and publish a menu to start service."
+    elif urgent:
+        headline = f"{_n(urgent, 'thing')} need{'s' if urgent == 1 else ''} attention right now."
+    elif f["tables"].occupied:
+        headline = "Service is running smoothly."
+    else:
+        headline = "The floor is quiet. Nothing is waiting."
+    return {"headline": headline, "lines": lines, "generated_at": datetime.now(UTC), "now": datetime.now(UTC)}
+
+
+TIMELINE_SQL = """
+select * from (
+  select e.at, case e.event when 'created' then 'task_created' else e.event end kind, t.kind detail, dt.label table_label,
+         coalesce(pr.full_name, '') who, null::int amount, null::text note
+  from task_events e join tasks t on t.id = e.task_id join dining_tables dt on dt.id = t.table_id left join profiles pr on pr.user_id = e.actor
+  union all
+  select o.created_at, 'order', o.source, dt.label, coalesce(pr.full_name, ''), o.total_paise, '#' || o.number
+  from orders o join dining_tables dt on dt.id = o.table_id left join profiles pr on pr.user_id = o.created_by
+  union all
+  select p.confirmed_at, 'payment', p.method, dt.label, coalesce(pr.full_name, ''), p.amount_paise + p.tip_paise, null
+  from payments p join bills b on b.id = p.bill_id join dining_tables dt on dt.id = b.table_id left join profiles pr on pr.user_id = p.created_by
+  where p.status = 'succeeded'
+  union all
+  select r.created_at, 'refund', p.method, dt.label, coalesce(pr.full_name, ''), r.amount_paise + r.tip_paise, r.reason
+  from refunds r join payments p on p.id = r.payment_id join bills b on b.id = p.bill_id join dining_tables dt on dt.id = b.table_id
+  left join profiles pr on pr.user_id = r.created_by
+  union all
+  select a.at, a.action, null, dt.label, coalesce(pr.full_name, ''), (a.meta->>'balance_paise')::int, a.meta->>'reason'
+  from audit_log a join dining_sessions s on s.id::text = a.target join dining_tables dt on dt.id = s.table_id
+  left join profiles pr on pr.user_id = a.actor_user_id where a.action in ('session.closed', 'session.closed_unpaid')
+  union all
+  select a.at, a.action, a.target, null, coalesce(pr.full_name, ''), null, a.meta->>'reason'
+  from audit_log a left join profiles pr on pr.user_id = a.actor_user_id where a.action = 'order.item_cancelled'
+) x where at > now() - interval '24 hours' order by at desc limit 80
+"""
+
+
+def describe(r) -> tuple[str, str]:
+    """(level, sentence) for one recorded event."""
+    table, who, k = f"Table {r['table_label']}", r["who"] or "Someone", r["kind"]
+    if k == "task_created":
+        return "normal", f"{table} needs {KIND.get(r['detail'], 'help')}. Task created."
+    if k == "reminded":
+        return "attention", f"{table}: no answer after 30 seconds. Reminder sent."
+    if k == "escalated_backup":
+        return "attention", f"{table}: no answer after 60 seconds. Passed to the backup waiter."
+    if k == "escalated_captain":
+        return "critical", f"{table}: no answer after 2 minutes. Passed to the captain."
+    if k == "acked":
+        return "normal", f"{who} took the task at {table.lower()}."
+    if k == "done":
+        return "normal", f"{who} marked the task at {table.lower()} done."
+    if k == "order":
+        return (
+            "normal",
+            f"Order {r['note']} placed at {table.lower()} ({'guest phone' if r['detail'] == 'guest' else who}), {_rupees(r['amount'])}.",
+        )
+    if k == "payment":
+        return "normal", f"{table} paid {_rupees(r['amount'])} by {r['detail']}."
+    if k == "refund":
+        return "attention", f"{who} refunded {_rupees(r['amount'])} at {table.lower()}: {r['note']}."
+    if k == "session.closed_unpaid":
+        return "critical", f"{who} closed {table.lower()} with {_rupees(r['amount'] or 0)} unpaid: {r['note']}."
+    if k == "session.closed":
+        return "normal", f"{who} closed {table.lower()}."
+    if k == "order.item_cancelled":
+        return "attention", f"{who} cancelled {r['detail']}: {r['note']}."
+    return "normal", k
+
+
+@router.get("/timeline")
+async def timeline(p: Principal = Depends(current_principal)):
+    tid = p.require_role(*live.LEADS)
+    async with tx(tid, p.user_id) as conn:
+        rows = (await conn.execute(text(TIMELINE_SQL))).mappings().all()
+    out = []
+    closed_unpaid = {(r["at"], r["table_label"]) for r in rows if r["kind"] == "session.closed_unpaid"}
+    for r in rows:
+        if r["kind"] == "cancelled" or (
+            r["kind"] == "session.closed"
+            and any(t == r["table_label"] and abs((a - r["at"]).total_seconds()) < 2 for a, t in closed_unpaid)
+        ):
+            continue
+        level, sentence = describe(r)
+        out.append({"at": r["at"], "level": level, "text": sentence})
+    return {"events": out, "now": datetime.now(UTC)}
+
+
+@router.post("/ask")
+async def ask(body: AskIn, p: Principal = Depends(current_principal)):
+    """Fixed, read-only questions answered from records. No free-form queries, no model."""
+    tid = p.require_role(*live.LEADS)
+    async with tx(tid, p.user_id) as conn:
+        f = await facts(conn)
+    q = body.question
+    if q == "attention":
+        lines = [x for x in briefing_lines(f) if x["level"] != "normal"] or [
+            line("normal", "Nothing needs attention right now.", "Floor tasks")
+        ]
+    elif q == "sales":
+        lines = money_lines(f) or [line("normal", "No sales recorded yet today.", "Payments", "/app/reports")]
+    elif q == "waiting":
+        lines = waiting_lines(f) or [line("normal", "No table is waiting for anything.", "Floor tasks", "/app/live")]
+    elif q == "kitchen":
+        lines = kitchen_lines(f) or [line("normal", "The kitchen has no open tickets.", "Kitchen display", "/kds")]
+    else:
+        by: dict[str, list] = {}
+        for t in f["tasks"]:
+            by.setdefault(t["who"] or "Unassigned (whole floor)", []).append(t)
+        lines = [
+            line(
+                "normal",
+                f"{who}: {_n(len(ts), 'open task')} ({', '.join('table ' + t['label'] for t in ts[:5])}).",
+                "Floor tasks",
+                "/app/live",
+            )
+            for who, ts in by.items()
+        ] or [line("normal", "Nobody has an open task.", "Floor tasks", "/app/live")]
+    return {"question": q, "lines": lines, "generated_at": datetime.now(UTC)}
