@@ -5,6 +5,7 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Development-only placeholder. Staging and production refuse to start with it.
+DEV_WEBHOOK_SECRET = "dev-only-sandbox-secret"  # noqa: S105
 DEV_CAMERA_KEY = "ZGV2LW9ubHktY2FtZXJhLWtleS1kby1ub3QtdXNlISE="  # noqa: S105
 
 
@@ -41,16 +42,27 @@ class Settings(BaseSettings):
     # Online payments. `sandbox` is a built-in test gateway (no real money) and never runs in production.
     # A real provider is added once the restaurant's merchant account exists.
     payment_provider: Literal["none", "sandbox"] = "sandbox"
-    payment_webhook_secret: str = "dev-only-sandbox-secret"  # noqa: S105 - placeholder for the test gateway; set a real one per environment
+    payment_webhook_secret: str = DEV_WEBHOOK_SECRET  # noqa: S105 - placeholder for the test gateway; set a real one per environment
     # Encrypts camera stream addresses (they can contain a camera's username and password).
     # A Fernet key: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     camera_secret_key: str = DEV_CAMERA_KEY
     cors_origins: list[str] = Field(default_factory=list)
+    # Custom domains. Restaurants point a CNAME at `edge_hostname`; a domain goes live only when it resolves to the
+    # same addresses as the edge (or to one of `edge_ips`, if set). Empty edge_hostname switches custom domains off.
+    edge_hostname: str = ""
+    edge_ips: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _real_secrets_outside_dev(self):
         if self.is_prod and self.camera_secret_key == DEV_CAMERA_KEY:
             raise ValueError("Set DC_CAMERA_SECRET_KEY to a real Fernet key outside development.")
+        if self.is_prod:
+            if not self.cookie_secure:
+                raise ValueError("DC_COOKIE_SECURE must be true outside development: sessions travel over HTTPS only.")
+            if not self.public_app_url.startswith("https://"):
+                raise ValueError("DC_PUBLIC_APP_URL must be an https:// address outside development.")
+            if self.payment_provider == "sandbox" and self.payment_webhook_secret == DEV_WEBHOOK_SECRET:
+                raise ValueError("Set DC_PAYMENT_WEBHOOK_SECRET to a long random value, or DC_PAYMENT_PROVIDER=none.")
         return self
 
     @property

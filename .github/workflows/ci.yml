@@ -26,6 +26,15 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
+      - name: Backup and restore drill (encrypted backup of the test database, restored and checked)
+        working-directory: .
+        run: |
+          sudo apt-get install -y -qq age >/dev/null
+          age-keygen -o "$RUNNER_TEMP/backup-key.txt"
+          export BACKUP_AGE_RECIPIENT="$(grep -o 'age1.*' "$RUNNER_TEMP/backup-key.txt" | head -1)" BACKUP_AGE_IDENTITY="$RUNNER_TEMP/backup-key.txt"
+          export BACKUP_PG_URL=postgresql://postgres:postgres@localhost:5432 DB_NAME=dinecaptain_test BACKUP_DIR="$RUNNER_TEMP/backups"
+          infra/backup/backup.sh
+          infra/backup/restore-drill.sh
 
   vision:
     runs-on: ubuntu-latest
@@ -81,3 +90,25 @@ jobs:
       - run: bash infra/smoke.sh http://localhost:8080
       - if: failure()
         run: docker compose logs --no-color
+
+  stack-prod:
+    # The production stack, as deploy.sh starts it, on a throwaway machine: HTTPS, private networks, read-only API.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings for a throwaway install
+        run: |
+          {
+            echo "APP_HOST=localhost"
+            echo "BASE_DOMAIN=dinecaptain.localhost"
+            echo "EDGE_HOSTNAME=edge.dinecaptain.localhost"
+            echo "ACME_EMAIL=ci@example.com"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "DC_APP_PASSWORD=$(openssl rand -hex 24)"
+            echo "DC_CAMERA_SECRET_KEY=$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+          } > infra/deploy/.env
+          chmod 600 infra/deploy/.env
+      - run: docker compose -f docker-compose.prod.yml --env-file infra/deploy/.env up --build -d --wait --wait-timeout 240 db api web
+      - run: bash infra/smoke-prod.sh
+      - if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file infra/deploy/.env logs --no-color

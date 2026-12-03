@@ -203,3 +203,7 @@ export interface CamerasData {
   recent: { id: string; kind: VisionModule; confidence: number; outcome: string; observed_at: string; state: string | null; table_label: string | null; camera: string }[];
   can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; now: string;
 }
+
+export interface DomainRecord { type: "CNAME" | "TXT"; name: string; value: string; purpose: string }
+export interface DomainRow { id: string; hostname: string; kind: "default" | "custom"; status: "pending" | "verified" | "active"; verified_at: string | null; checked_at: string | null; check_detail: string | null; records: DomainRecord[] }
+export interface DomainsData { enabled: boolean; can_manage: boolean; max_custom: number; domains: DomainRow[] }

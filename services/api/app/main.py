@@ -18,7 +18,7 @@ from .db import dispose, tx
 from .deps import UNSAFE
 from .errors import ApiError, api_error_handler, validation_handler
 from .events import hub
-from .routers import auth, billing, cameras, floor, guest, kds, menu, operator, ops, payments, shifts, staff, workspace
+from .routers import auth, billing, cameras, domains, floor, guest, kds, menu, operator, ops, payments, shifts, staff, workspace
 
 VERSION = "0.1.0"
 
@@ -166,6 +166,8 @@ def create_app() -> FastAPI:
         payments.router,
         operator.router,
         cameras.router,
+        domains.router,
+        domains.internal,
     ):
         app.include_router(r)
     return app

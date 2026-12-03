@@ -30,6 +30,8 @@ env = os.environ | {
     "DC_RATE_LIMIT_ENABLED": "false",
     "DC_OUTBOX_WORKER": "false",
     "DC_PUBLIC_APP_URL": "http://localhost:4174",
+    "DC_EDGE_HOSTNAME": "edge.dinecaptain.test",
+    "DC_EDGE_IPS": '["203.0.113.10"]',
 }
 subprocess.run(["alembic", "upgrade", "head"], cwd=ROOT, env=env, check=True)  # noqa: S603,S607
 os.execvpe("uvicorn", ["uvicorn", "app.main:app", "--port", port, "--no-access-log"], env)  # noqa: S606,S607

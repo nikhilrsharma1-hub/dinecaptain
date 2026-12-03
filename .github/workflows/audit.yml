@@ -1,0 +1,23 @@
+name: Dependency audit
+on:
+  schedule:
+    - cron: "30 3 * * 1"   # Mondays
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: API packages
+        working-directory: services/api
+        run: uv export --frozen --no-dev --no-hashes --no-emit-project > /tmp/api.txt && uvx pip-audit -r /tmp/api.txt --no-deps --disable-pip
+      - name: Vision worker packages
+        working-directory: services/vision
+        run: uv export --frozen --no-dev --no-hashes --no-emit-project --extra onnx > /tmp/vision.txt && uvx pip-audit -r /tmp/vision.txt --no-deps --disable-pip
+      - name: Web packages
+        run: pnpm audit

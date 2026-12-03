@@ -9,5 +9,5 @@ COPY apps/web apps/web
 RUN pnpm --filter @dinecaptain/web build
 
 FROM caddy:2.10-alpine
-COPY infra/caddy/Caddyfile /etc/caddy/Caddyfile
+COPY infra/caddy/ /etc/caddy/
 COPY --from=build /repo/apps/web/dist /srv

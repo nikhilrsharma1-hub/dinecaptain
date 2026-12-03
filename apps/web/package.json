@@ -21,7 +21,7 @@
     "lucide-react": "1.86.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
-    "react-router": "7.9.4",
+    "react-router": "7.18.7",
     "zustand": "5.0.8"
   },
   "devDependencies": {
@@ -34,11 +34,11 @@
     "@vitejs/plugin-react": "5.2.0",
     "autoprefixer": "10.4.21",
     "jsdom": "27.0.0",
-    "postcss": "8.5.6",
+    "postcss": "8.5.34",
     "tailwindcss": "3.4.19",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vite-plugin-singlefile": "2.3.4",
-    "vitest": "3.2.4"
+    "vitest": "4.1.12"
   }
 }

@@ -1,0 +1,31 @@
+# Shared by the local and production Caddyfiles: the web app, the /api proxy and security headers.
+encode zstd gzip
+
+# Never reachable from outside: only the web server itself calls these, straight to the API container.
+@internal path /api/internal/*
+respond @internal 404
+
+handle /api/* {
+	# Nothing the app sends is large; refuse oversized bodies before they reach the API.
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy {$API_UPSTREAM:api:8000}
+}
+
+handle {
+	root * /srv
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	try_files {path} /index.html
+	file_server
+}
+
+header {
+	X-Content-Type-Options nosniff
+	Referrer-Policy strict-origin-when-cross-origin
+	X-Frame-Options DENY
+	Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	-Server
+}

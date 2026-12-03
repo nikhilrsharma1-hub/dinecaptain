@@ -1,14 +1,15 @@
 import json
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from ..audit import audit
 from ..config import get_settings
 from ..db import tx
-from ..deps import MANAGERS, Principal, current_principal
+from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
+from ..ratelimit import hit
 from ..schemas import BrandingPatch, OnboardingPatch, OutletIn, TenantPatch
 from ..tenancy import ONBOARDING_STEPS
 
@@ -30,8 +31,9 @@ async def public_config():
 
 
 @router.get("/public/tenant")
-async def tenant_for_host(host: str = Query(max_length=253)):
+async def tenant_for_host(request: Request, host: str = Query(max_length=253)):
     """Public branding for a restaurant's sign-in page, looked up by hostname."""
+    hit("public_tenant", client_ip(request), 60, 60)  # enough for real use, too slow for listing restaurants
     async with tx() as conn:
         r = (
             (await conn.execute(text("select name, slug, primary_color from app.tenant_for_host(:h)"), {"h": host.split(":")[0]}))
