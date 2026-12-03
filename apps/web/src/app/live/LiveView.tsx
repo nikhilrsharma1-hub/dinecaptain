@@ -29,13 +29,11 @@ export function LiveView({ camera, onClose }: { camera: Camera; onClose: () => v
       if (gone || !el) return;
       const onPlaying = () => setPlaying(true);
       el.addEventListener("playing", onPlaying);
-      if (el.canPlayType("application/vnd.apple.mpegurl")) {
-        el.src = link.hls_path; // Safari and iPhone play HLS themselves
-        stop = () => { el.removeEventListener("playing", onPlaying); el.removeAttribute("src"); el.load(); };
-      } else {
-        const { default: Hls } = await import("hls.js");
-        if (gone) return;
-        if (!Hls.isSupported()) { setError("This browser can't play live video. Try Chrome, Edge, Firefox or Safari."); return; }
+      // hls.js first wherever the browser has Media Source Extensions. Some browsers now claim native HLS but fail
+      // on MPEG-TS segments (Chrome 156 did); native playback is only the fallback, for iPhones without MSE.
+      const { default: Hls } = await import("hls.js");
+      if (gone) return;
+      if (Hls.isSupported()) {
         // No worker: the page's security policy doesn't allow scripts from blob: addresses.
         const hls = new Hls({ enableWorker: false, lowLatencyMode: false, liveSyncDurationCount: 2 });
         hls.on(Hls.Events.ERROR, (_e, data) => {
@@ -44,6 +42,12 @@ export function LiveView({ camera, onClose }: { camera: Camera; onClose: () => v
         hls.loadSource(link.hls_path);
         hls.attachMedia(el);
         stop = () => { el.removeEventListener("playing", onPlaying); hls.destroy(); };
+      } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
+        el.src = link.hls_path;
+        stop = () => { el.removeEventListener("playing", onPlaying); el.removeAttribute("src"); el.load(); };
+      } else {
+        setError("This browser can't play live video. Try Chrome, Edge, Firefox or Safari.");
+        return;
       }
       void el.play().catch(() => {});
       // The link expires; close the stream rather than leave a frozen picture.
