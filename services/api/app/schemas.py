@@ -86,6 +86,10 @@ class TenantPatch(In):
     restaurant_type: RestaurantType | None = None
 
 
+class DomainIn(In):
+    hostname: str = Field(min_length=1, max_length=260)
+
+
 class BrandingPatch(In):
     primary_color: str | None = None
     display_font: Literal["Plus Jakarta Sans", "Young Serif"] | None = None

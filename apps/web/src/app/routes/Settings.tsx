@@ -4,6 +4,7 @@ import { LogOut } from "lucide-react";
 import { Alert, Button, Field, Input, PasswordInput, PasswordMeter, Segmented, Select, Spinner, passwordScore } from "@/ui";
 import { api, type Me, type Outlet, type Tenant } from "../api";
 import { BrandEditor } from "../components/BrandEditor";
+import { Domains } from "../components/Domains";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
 import { useSession } from "../session";
@@ -42,17 +43,7 @@ function RestaurantTab() {
         <ProfileForm key={tenant.data.name} tenant={tenant.data} outlet={outlets.data[0]} submitLabel="Save changes"
           onSaved={async () => { await Promise.all([tenant.reload(), outlets.reload(), load()]); toast("Restaurant details saved"); }} />
       </Panel>
-      <Panel title="Web addresses" sub="Where your staff and guests reach you.">
-        <ul className="grid gap-2">
-          {tenant.data.domains.map((d) => (
-            <li key={d.hostname} className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
-              <span className="min-w-0 flex-1 break-all font-mono text-sm">{d.hostname}</span>
-              <span className="text-xs font-semibold text-ink-3">{d.kind === "default" ? "Included" : "Your domain"} · {d.status === "active" ? "Live" : d.status}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3 text-sm text-ink-3">Connecting your own domain (like order.yourrestaurant.in) comes with the deployment phase.</p>
-      </Panel>
+      <Domains />
     </div>
   );
 }

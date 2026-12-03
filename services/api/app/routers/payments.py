@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/v1", tags=["payments"])
 @router.post("/payments/webhook/sandbox")
 async def webhook(request: Request, x_dc_signature: str = Header(default="")):
     """Called by the gateway, not by browsers. Trust comes from the signature over the exact bytes received."""
+    _sandbox_only()  # with online payments off there is nothing a gateway could be telling us
     return {"result": await billing.process_webhook(await request.body(), x_dc_signature)}
 
 

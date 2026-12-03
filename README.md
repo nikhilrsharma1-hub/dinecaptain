@@ -3,7 +3,7 @@
 A white-labelled, multi-tenant cloud restaurant platform: guest QR ordering, waiter and kitchen apps,
 a live floor, and an E-Operator that turns camera and operational signals into actionable tasks.
 
-> **Status: Phase 5 (cameras).** Restaurants can sign up, set up their brand, staff, floor plan, menu,
+> **Status: Phase 6 (ready to deploy; not yet on a server).** Restaurants can sign up, set up their brand, staff, floor plan, menu,
 > stations and shifts. Guests scan the QR on their table (`/t/<token>`) to order, call for service, split the bill and
 > pay; the kitchen works from `/kds`; waiters get tasks on `/staff` with automatic escalation; managers watch the live
 > floor; the cashier issues bills, takes payments and closes the till at `/app/billing`; owners get a daily report and
@@ -16,6 +16,9 @@ a live floor, and an E-Operator that turns camera and operational signals into a
 > **Cameras are a pilot.** The logic is tested on scripted scenes, not yet on real footage; see
 > [docs/VISION_EVAL.md](docs/VISION_EVAL.md) and [services/vision](services/vision/README.md). Cameras only suggest:
 > they never open, close or bill a table.
+>
+> **Deployment** is scripted and checked in CI: [docs/DEPLOY.md](docs/DEPLOY.md). Restaurants can connect their own
+> domain under Settings once the platform is on its public address.
 
 ## Run it
 

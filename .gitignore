@@ -12,3 +12,6 @@ playwright-report/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+infra/deploy/.env
+infra/deploy/.release*
+models/

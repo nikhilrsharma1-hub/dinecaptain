@@ -114,3 +114,23 @@ Known limits, stated plainly:
 - Tracking is a simple overlap tracker, enough for seated people. Crowded aisles may need ByteTrack.
 - Thresholds are fixed in code and will need tuning per site and camera angle.
 - Restaurants are responsible for CCTV signage and consent under local law; the product should show a notice to that effect before go-live.
+
+## Phase 6: production deployment (prepared, not yet run on the server)
+
+- [x] Custom domains: an owner requests a domain, gets the two DNS records to add, and it goes live only when a TXT record proves ownership and the name points at the platform. A pending request reserves nothing; a proven hostname belongs to one restaurant.
+- [x] HTTPS on demand: the web server asks the API before requesting a certificate, so certificates exist only for live restaurant addresses. The ask endpoint is closed from outside.
+- [x] Production stack (`docker-compose.prod.yml`): pinned images, database with no route out and no published port, API as non-root on a read-only filesystem, memory limits, log rotation, restart policy, secrets from an owner-only environment file. Required secrets missing means it refuses to start.
+- [x] The API refuses unsafe production settings (non-secure cookies, http address, default keys).
+- [x] `infra/deploy`: read-only preflight, deploy (backup first, health check, automatic return to the previous version), rollback.
+- [x] `infra/backup`: encrypted backups (the server holds only the public key), off-server copy, pruning, restore with guards, and a restore drill that checks completeness and row-level security.
+- [x] Security review with fixes: `docs/SECURITY_REVIEW.md`. Weekly dependency audit in CI.
+- [x] Load test: `docs/LOAD_TEST.md`.
+- [x] CI: the production stack is started on a throwaway machine and checked over HTTPS; the backup and restore drill run on every change.
+- [ ] Run on the real server: needs the owner's go-ahead, server access, the base domain, SMTP and an off-server backup location. Steps are in `docs/DEPLOY.md`.
+
+Known limits:
+
+- Nothing here has touched the real server, real DNS, Let's Encrypt or real SMTP yet.
+- The load numbers come from the build sandbox, not the server.
+- Monitoring is a health endpoint, structured logs and container restarts. Dashboards and alerting are not set up.
+- Live camera video in the browser (MediaMTX) is still not built; table areas use a still picture.
