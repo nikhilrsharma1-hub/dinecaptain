@@ -211,3 +211,20 @@ Addendum phase 3 ("Offers & loyalty").
 Known limits:
 - A reward applies to one bill; split bills share it on the one bill.
 - Expiry of a reward is checked when it's used or listed (no background job needed); points expiry is written lazily on the member's next activity.
+
+## Growth phase 3: referrals, feedback, WhatsApp messaging, dashboard (done)
+
+Addendum phases 4–6.
+
+- [x] Migration 0011: `referral_codes`, `referral_events`, `feedback`, `communication_channels`, `message_templates`, `automation_rules`, `campaigns`, `message_deliveries`. RLS on every table; background work and the provider webhook use narrow security-definer lookups.
+- [x] Referrals: each member gets a personal code and link (`/rewards?ref=CODE`) to share themselves (WhatsApp share or copy; no contact access). A friend who joins through it is attributed once (never to themselves). Both get the owner's chosen offers only after the friend's first qualifying paid order (minimum set by the owner); a refund on that bill withdraws the rewards not yet used.
+- [x] Feedback: private food and service ratings plus a comment, from the table app after paying, the takeaway page after collecting, or a member's visit list. The Google review link is offered to everyone the same way afterwards, whatever the rating, and never rewarded. A rating of 2 or less is a complaint: a follow-up task at the table, listed under Growth → Feedback until a manager records what was done.
+- [x] WhatsApp only (no SMS or email to customers): the restaurant's own WhatsApp Business connection, credentials sealed and never returned to a browser. Test mode records messages without sending, for trying the flows; the Meta Cloud API adapter sends approved templates (not yet run against a live account).
+- [x] Every message is a delivery row with a dedupe key (each occasion sends at most once) and its real status. Marketing re-checks consent at send time, waits out quiet hours (21:00–09:00 restaurant time) and is capped at 2 per member per 7 days. A disconnected channel keeps work queued with the reason and retries; nothing is marked sent unless the provider accepted it; failures back off and stop after 5 tries. Signed webhook statuses (sent → delivered → read, never backwards) and STOP replies (consent off at once, queued offers dropped).
+- [x] Automations the owner switches on: welcome on joining; takeaway order received and ready; thank-you with feedback after a member's visit; birthday; reward about to expire; "we miss you" after 30 days. Campaigns: a marketing template to a member group with consent, now or scheduled, with the reach shown first; cancellable while scheduled.
+- [x] Growth (`/app/growth`): overview counted from records (members, returning members and their sales, rewards issued/used, referral visits, messages and opt-outs, feedback averages and open complaints, takeaway), messages, feedback and referrals. E-Operator adds: takeaway orders ready, WhatsApp unavailable with N queued, open complaints, birthdays next week (how many consented), unused welcome rewards.
+- [x] Tests: 7 API tests (referral once after a paid qualifying order, refund withdrawal, no self-referral; private feedback, neutral identical review link, complaint task, resolve, roles; messaging consent, dedupe, frequency cap, disconnected queue, campaign template rules, opt-out; quiet hours and template variables; Meta payload shape, unapproved templates never sent, signed webhook statuses out of order, STOP; dashboard counts; briefing lines) and a browser flow (rate after paying with the review link, follow-up, test-mode WhatsApp log, overview), with axe checks.
+
+Known limits:
+- Meta templates must be created and approved in Meta's own tools; DineCaptain stores their names and marks them approved by hand. The Meta adapter is unverified until a real WhatsApp Business account is connected.
+- Joining is still confirmed by staff; confirming by a WhatsApp code needs the same live account.

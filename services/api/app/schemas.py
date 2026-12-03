@@ -570,6 +570,7 @@ class MemberJoinIn(In):
     phone: str = Field(min_length=6, max_length=30)
     birthday: str | None = None
     marketing: bool = False  # separate from joining; unticked by default
+    referral_code: str | None = Field(default=None, max_length=10, pattern=r"^[A-Za-z0-9]{6,10}$")
 
     _p = field_validator("phone")(lambda cls, v: phone_e164(v))
     _b = field_validator("birthday")(lambda cls, v: _mmdd(v))
@@ -672,3 +673,60 @@ class PointsAdjustIn(In):
 
 class ApplyRewardIn(In):
     reward_id: uuid.UUID
+
+
+# --- Growth: referrals, feedback, messaging --------------------------------------------------------------------
+
+
+class ReferralSettingsIn(In):
+    referral_enabled: bool
+    referral_referrer_offer: uuid.UUID | None = None
+    referral_friend_offer: uuid.UUID | None = None
+    referral_min_order_paise: int = Field(default=0, ge=0, le=10_000_000)
+
+
+class ReviewLinkIn(In):
+    google_review_url: str | None = Field(default=None, max_length=500, pattern=r"^https://")
+
+
+class FeedbackIn(In):
+    food: int = Field(ge=1, le=5)
+    service: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
+
+
+class ResolveIn(In):
+    resolution: str = Field(min_length=2, max_length=500)
+
+
+class ChannelIn(In):
+    provider: Literal["none", "test", "meta"]
+    display_number: str | None = Field(default=None, max_length=30)
+    phone_number_id: str | None = Field(default=None, max_length=40, pattern=r"^[0-9]+$")
+    access_token: str | None = Field(default=None, max_length=1000)
+    app_secret: str | None = Field(default=None, max_length=200)
+
+
+class TemplateIn(In):
+    provider_name: str = Field(min_length=1, max_length=512, pattern=r"^[a-z0-9_]+$")
+    language: str = Field(default="en", min_length=2, max_length=10)
+    body: str = Field(min_length=1, max_length=1024)
+    approved: bool = False
+
+
+class AutomationIn(In):
+    enabled: bool
+    offset_days: int = Field(default=0, ge=0, le=60)
+
+
+class CampaignIn(In):
+    name: str = Field(min_length=2, max_length=80)
+    template_key: str = Field(min_length=2, max_length=40)
+    segment: str = Field(min_length=2, max_length=20)
+    scheduled_at: datetime | None = None
+
+
+class TestMessageIn(In):
+    phone: str = Field(min_length=6, max_length=30)
+
+    _p = field_validator("phone")(lambda cls, v: phone_e164(v))

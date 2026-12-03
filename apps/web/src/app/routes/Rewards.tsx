@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Gift, LogOut, ShieldCheck, Star, Trash2 } from "lucide-react";
+import { Gift, LogOut, MessageCircle, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { fmt } from "@/lib/money";
 import { Alert, Button, Field, Input, Spinner } from "@/ui";
-import { api, ApiError, type Member, type MemberConfig, type MemberRewards } from "../api";
+import { api, ApiError, type Member, type MemberConfig, type MemberRewards, type Referral } from "../api";
 import { confirmAsk } from "../components/Confirm";
+import { FeedbackForm } from "../components/FeedbackForm";
 import { Monogram } from "../components/Monogram";
 import { Notice, useBrand } from "../live/GuestApp";
 import { toast } from "../toast";
@@ -73,7 +74,8 @@ function Join({ cfg, onJoined }: { cfg: MemberConfig; onJoined: () => void }) {
     if (Object.keys(e).length) return;
     setBusy(true);
     try {
-      const r = await api<{ challenge_id: string; code: string }>(`/public/members/join?host=${host()}`, { body: { name: name.trim(), phone, birthday: birthday || null, marketing } });
+      const ref = new URLSearchParams(window.location.search).get("ref");
+      const r = await api<{ challenge_id: string; code: string }>(`/public/members/join?host=${host()}`, { body: { name: name.trim(), phone, birthday: birthday || null, marketing, referral_code: ref && /^[A-Za-z0-9]{6,10}$/.test(ref) ? ref : null } });
       setChallenge({ id: r.challenge_id, code: r.code }); setExpired(false);
     } catch (err) { setErrors(err instanceof ApiError ? (Object.keys(err.fields).length ? err.fields : { form: err.message }) : { form: "Couldn't start. Try again." }); }
     setBusy(false);
@@ -132,10 +134,11 @@ function Profile({ me, setMe, cfg, onSignedOut }: { me: Member; setMe: (m: Membe
         {cfg.join_offer && <p className="mt-2 text-sm">{cfg.join_offer}</p>}
       </div>
       <MyRewards />
+      <ShareReferral />
       <div>
         <h2 className="text-md font-bold">Your visits</h2>
         {me.visits.length === 0 ? <p className="mt-1 text-sm text-ink-2">At your table, tap “Add this visit to my rewards”. Takeaway orders are added by themselves.</p> : (
-          <ul className="mt-2 divide-y text-sm">{me.visits.map((v) => <li key={v.id} className="flex justify-between py-2"><span>{new Date(v.opened_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {v.kind === "takeaway" ? "Takeaway" : "Dine-in"}</span><span className="tnum">{v.paid_paise ? fmt(v.paid_paise) : ""}</span></li>)}</ul>
+          <ul className="mt-2 divide-y text-sm">{me.visits.map((v) => <VisitRow key={v.id} v={v} />)}</ul>
         )}
       </div>
       <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
@@ -209,5 +212,39 @@ function MyRewards() {
         </details>
       )}
     </div>
+  );
+}
+
+function VisitRow({ v }: { v: Member["visits"][number] }) {
+  const [rating, setRating] = useState(false);
+  return (
+    <li className="py-2">
+      <div className="flex items-center justify-between gap-3">
+        <span>{new Date(v.opened_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · {v.kind === "takeaway" ? "Takeaway" : "Dine-in"}</span>
+        <span className="flex items-center gap-3"><span className="tnum">{v.paid_paise ? fmt(v.paid_paise) : ""}</span>
+          {v.paid_paise > 0 && !rating && <button className="text-xs font-semibold text-brand underline" onClick={() => setRating(true)}>Rate</button>}</span>
+      </div>
+      {rating && <div className="mt-2"><FeedbackForm path={`/public/members/visits/${v.id}/feedback?host=${host()}`} title="How was this visit?" /></div>}
+    </li>
+  );
+}
+
+/** A personal link the member shares themselves (we never read their contacts). */
+function ShareReferral() {
+  const [r, setR] = useState<Referral | null>(null);
+  useEffect(() => { void api<Referral>(`/public/members/referral?host=${host()}`).then(setR).catch(() => undefined); }, []);
+  if (!r?.enabled || !r.link) return null;
+  const msg = `Join me at this restaurant's rewards: ${r.link}`;
+  return (
+    <section className="rounded-2xl border p-4" aria-label="Invite a friend">
+      <p className="font-bold">Invite a friend</p>
+      <p className="mt-1 text-sm text-ink-2">When a friend joins with your link and pays for their first order, you both get a reward.</p>
+      <p className="mt-2 font-mono text-sm">{r.code}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <a className="inline-flex h-9 items-center gap-1.5 rounded-md bg-brand px-3 text-sm font-semibold text-brand-ink" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(msg)}`}><MessageCircle size={15} aria-hidden /> Share on WhatsApp</a>
+        <Button size="sm" variant="secondary" onClick={() => { void navigator.clipboard?.writeText(r.link!).then(() => toast("Link copied")); }}>Copy link</Button>
+      </div>
+      {(r.joined || r.qualified) ? <p className="mt-2 text-xs text-ink-2">{r.qualified} friends ordered · {r.joined} joined, not yet ordered</p> : null}
+    </section>
   );
 }

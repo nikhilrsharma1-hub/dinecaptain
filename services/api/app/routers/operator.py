@@ -140,8 +140,79 @@ async def facts(conn) -> dict:
     return {
         "tables": tables, "tasks": [dict(t) for t in tasks], "tickets": [dict(t) for t in tickets], "sales": sales, "unpaid": unpaid,
         "sold_out": list(sold_out), "orders": orders, "cameras": cameras, "looks_empty": sorted(empty, key=lambda e: e["label"]),
-        "stock": await stock.alerts(conn), "stock_out": list(stock_out),
+        "stock": await stock.alerts(conn), "stock_out": list(stock_out), "growth": await growth_facts(conn),
     }  # fmt: skip
+
+
+async def growth_facts(conn) -> dict:
+    """Customer & growth facts for the briefing, counted from records (members, rewards, takeaway, messages, feedback)."""
+    q = lambda sql: conn.execute(text(sql))  # noqa: E731
+    ready = (await q("select count(*) from dining_sessions where kind = 'takeaway' and pickup_state = 'ready'")).scalar_one()
+    birthdays = (await q(
+        "select count(*) total, count(*) filter (where coalesce((select granted from customer_consents k where k.customer_id = c.id order by k.created_at desc limit 1), false)) consented "
+        "from customers c where c.deleted_at is null and c.birthday is not null and to_date(to_char(now(), 'YYYY') || '-' || c.birthday, 'YYYY-MM-DD') between current_date + 1 and current_date + 7"
+    )).one()  # fmt: skip
+    welcome = (
+        await q(
+            "select count(*) from customer_rewards r join offers o on o.id = r.offer_id where r.status = 'available' and r.valid_until > now() and o.audience = 'new'"
+        )
+    ).scalar_one()
+    ch = (await q("select provider, status from communication_channels")).first()
+    queued = (await q("select count(*) from message_deliveries where status = 'queued'")).scalar_one()
+    complaints = (await q("select count(*) from feedback where complaint and resolved_at is null")).scalar_one()
+    return {"takeaway_ready": ready, "birthdays": birthdays.total, "birthdays_consented": birthdays.consented, "unused_welcome": welcome,
+            "channel_ok": bool(ch and ch.status == "connected"), "queued": queued, "complaints": complaints}  # fmt: skip
+
+
+def growth_lines(f: dict) -> list[dict]:
+    g = f.get("growth") or {}
+    out = []
+    if g.get("takeaway_ready"):
+        out.append(
+            line(
+                "attention",
+                f"{_n(g['takeaway_ready'], 'takeaway order')} {'is' if g['takeaway_ready'] == 1 else 'are'} ready for collection.",
+                "Takeaway",
+                "/app/takeaway",
+            )
+        )
+    if g.get("queued") and not g.get("channel_ok"):
+        out.append(
+            line(
+                "attention",
+                f"The WhatsApp connection is unavailable; {_n(g['queued'], 'eligible message')} {'is' if g['queued'] == 1 else 'are'} queued.",
+                "Messages",
+                "/app/growth?tab=messages",
+            )
+        )
+    if g.get("complaints"):
+        out.append(
+            line(
+                "attention",
+                f"{_n(g['complaints'], 'complaint')} from guest feedback still need{'s' if g['complaints'] == 1 else ''} a follow-up.",
+                "Feedback",
+                "/app/growth?tab=feedback",
+            )
+        )
+    if g.get("birthdays"):
+        out.append(
+            line(
+                "normal",
+                f"{_n(g['birthdays'], 'registered customer')} {'has a birthday' if g['birthdays'] == 1 else 'have birthdays'} next week; {g['birthdays_consented']} {'has' if g['birthdays_consented'] == 1 else 'have'} promotional WhatsApp consent.",
+                "Customers",
+                "/app/customers?segment=birthday",
+            )
+        )
+    if g.get("unused_welcome"):
+        out.append(
+            line(
+                "normal",
+                f"{_n(g['unused_welcome'], 'welcome reward')} {'is' if g['unused_welcome'] == 1 else 'are'} unused.",
+                "Offers",
+                "/app/offers",
+            )
+        )
+    return out
 
 
 def _qty(q, unit: str) -> str:
@@ -325,7 +396,7 @@ def camera_lines(f: dict) -> list[dict]:
 
 def briefing_lines(f: dict) -> list[dict]:
     t = f["tables"]
-    out = waiting_lines(f) + kitchen_lines(f)
+    out = waiting_lines(f) + kitchen_lines(f) + growth_lines(f)
     resets = sum(1 for x in f["tasks"] if x["kind"] == "clean")
     if resets:
         out.append(line("normal", f"{_n(resets, 'table')} waiting to be cleared and reset.", "Floor tasks", "/app/live"))
@@ -393,7 +464,14 @@ select * from (
 
 def describe(r) -> tuple[str, str]:
     """(level, sentence) for one recorded event."""
-    table, place, who, k = f"Table {r['table_label']}", f"table {r['table_label']}", r["who"] or "Someone", r["kind"]
+    label = r["table_label"] or ""
+    takeaway = label.startswith("Takeaway")
+    table, place, who, k = (
+        (label if takeaway else f"Table {label}"),
+        (label if takeaway else f"table {label}"),
+        r["who"] or "Someone",
+        r["kind"],
+    )
     if k == "task_created":
         if r["note"] == "camera":
             seen = "guests seated at a table nobody has opened" if r["detail"] == "greet" else "what looks like a raised hand"

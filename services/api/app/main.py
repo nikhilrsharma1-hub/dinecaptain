@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from . import live, mail
+from . import live, mail, messaging
 from .config import get_settings
 from .db import dispose, tx
 from .deps import UNSAFE
@@ -24,6 +24,7 @@ from .routers import (
     cameras,
     domains,
     floor,
+    growthops,
     guest,
     inventory,
     kds,
@@ -63,6 +64,11 @@ async def scheduler(stop: asyncio.Event) -> None:
         except Exception as e:  # noqa: BLE001 - a database blip must not kill the loop
             log.warning("escalation_tick_failed", error=type(e).__name__)
         tick += 1
+        if tick % 12 == 6:  # about once a minute: WhatsApp campaigns, automations and sending
+            try:
+                await messaging.tick()
+            except Exception as e:  # noqa: BLE001
+                log.warning("messaging_tick_failed", error=type(e).__name__)
         if tick % 12 == 0 and get_settings().edge_hostname:  # about once a minute: domains waiting for DNS
             try:
                 await domains.recheck_pending()
@@ -199,6 +205,7 @@ def create_app() -> FastAPI:
         members.router,
         takeaway.router,
         offers.router,
+        growthops.router,
         domains.internal,
     ):
         app.include_router(r)
