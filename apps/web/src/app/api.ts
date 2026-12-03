@@ -123,7 +123,37 @@ export interface OrderLine {
   station_name?: string | null;
 }
 export interface LiveOrder { id: string; number: number; source?: "guest" | "staff"; note: string; allergy_note: string; created_at: string; items: OrderLine[] }
-export interface Bill { subtotal_paise: number; tax_paise: number; total_paise: number }
+export interface BillLine { name: string; qty: number; unit_price_paise: number; modifiers: string[]; tax_bps: number; amount_paise: number; discount_paise: number; tax_paise: number; gross_paise: number }
+export type PayMethod = "cash" | "upi" | "card" | "online";
+export interface Payment {
+  id: string; method: PayMethod; provider: string; amount_paise: number; tip_paise: number; status: "pending" | "succeeded"; label: string;
+  source: "staff" | "guest"; created_at: string; confirmed_at: string | null; refunded_paise: number; tip_refunded_paise: number;
+}
+export interface Bill {
+  id: string | null; status: "open" | "issued" | "paid"; invoice_number: string | null; lines: BillLine[];
+  subtotal_paise: number; discount_paise: number; discount_reason: string; tax_paise: number; total_paise: number;
+  issued_at: string | null; paid_at: string | null; paid_paise: number; held_paise: number; balance_paise: number; payments: Payment[];
+  online?: boolean;
+}
+export interface Takings { by_method: Record<PayMethod, { amount_paise: number; tip_paise: number; count: number }>; sales_paise: number; tips_paise: number }
+export interface TillShift extends Takings {
+  id: string; opened_at: string; closed_at: string | null; opening_cash_paise: number; counted_cash_paise: number | null; note: string;
+  expected_cash_paise: number; refunds_paise: number; discounts_paise: number; outstanding_paise: number; difference_paise?: number;
+}
+export interface Desk {
+  tables: { id: string; opened_at: string; table_id: string; label: string; bill: Bill }[];
+  shift: TillShift | null; closed?: TillShift; can: { pay: boolean; approve: boolean }; now: string;
+}
+export interface Receipt { table_label: string; restaurant: string; outlet: string; address: string | null; receipt_header: string | null; bill: Bill }
+export interface DailyReport extends Takings {
+  day: string; timezone: string; bills: number; billed_paise: number; average_bill_paise: number; discounts_paise: number; refunds_paise: number;
+  orders: number; visits: number; avg_prep_seconds: number | null; tasks: number; avg_ack_seconds: number | null; escalated: number;
+  top_dishes: { name: string; qty: number; amount: number }[]; by_hour: { hour: number; amount_paise: number }[];
+}
+export type Level = "critical" | "attention" | "normal";
+export interface OperatorLine { level: Level; text: string; source: string; link: string | null }
+export interface Briefing { headline: string; lines: OperatorLine[]; generated_at: string; now: string }
+export interface Timeline { events: { at: string; level: Level; text: string }[]; now: string }
 export type TaskKind = "call_waiter" | "water" | "bill" | "serve" | "clean" | "other";
 export interface GuestState {
   restaurant: { name: string; primary_color: string };

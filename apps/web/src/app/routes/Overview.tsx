@@ -48,7 +48,7 @@ export function Overview() {
               ) : (
                 <>
                   <h2 className="mt-1.5 text-lg font-bold tracking-tight">Everything available today is set up</h2>
-                  <p className="mt-1 text-ink-2">Print your table QR codes from Floor plan, then watch orders arrive on the Live floor. Billing and payments come next.</p>
+                  <p className="mt-1 text-ink-2">Print your table QR codes from Floor plan, then watch orders arrive on the Live floor and take payment in Billing.</p>
                 </>
               )}
             </div>

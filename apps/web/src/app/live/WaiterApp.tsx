@@ -12,6 +12,7 @@ import { DietMark } from "../components/DietMark";
 import { useSession } from "../session";
 import { toast } from "../toast";
 import { addLine, cartCount, cartTotal, findItem, ITEM_STATUS, ItemSheet, needsChoice, optionNames, setQty, Stepper, TASK_LABEL, unitPrice, type CartLine } from "./order";
+import { ReasonDialog } from "./Billing";
 import { newKey, useLive, useTick } from "./useLive";
 
 type Tab = "tasks" | "tables" | "order";
@@ -63,8 +64,9 @@ export function WaiterApp() {
   }, [board, sound]);
   useEffect(() => { document.title = `${me.active!.name} · Floor`; }, [me]);
 
-  const act = async (path: string, done?: string) => {
-    try { live.accept(await api<Board>(path, { method: "POST" })); if (done) toast(done); } catch (e) {
+  const [closing, setClosing] = useState<BoardTable | null>(null);
+  const act = async (path: string, done?: string, body?: unknown) => {
+    try { live.accept(await api<Board>(path, { method: "POST", body })); if (done) toast(done); } catch (e) {
       toast(e instanceof ApiError ? e.message : "That didn't work. Try again.", "crit");
       void live.reload();
     }
@@ -139,9 +141,12 @@ export function WaiterApp() {
         onSeat={(id) => void act(`/ops/tables/${id}/seat`, "Table marked as seated")}
         onClose2={async (t) => {
           setDetail(null);
+          if (!settled(t)) { setClosing(t); return; }
           if (!(await confirmAsk({ title: `Close table ${t.label}?`, body: "The guests' phones are signed out of this table and it goes to the reset list.", cta: "Close table" }))) return;
           await act(`/ops/sessions/${t.session!.id}/close`, `Table ${t.label} closed`);
         }} />
+      {closing && <CloseUnpaid table={closing} onClose={() => setClosing(null)}
+        onSubmit={async (reason) => { const t = closing; setClosing(null); await act(`/ops/sessions/${t.session!.id}/close`, `Table ${t.label} closed`, { reason }); }} />}
     </div>
   );
 }
@@ -225,6 +230,16 @@ function Tables({ board, onOpen }: { board: Board; onOpen: (id: string) => void 
   );
 }
 
+/** Nothing left to collect: paid in full, or nothing was ordered. */
+export const settled = (t: BoardTable) => !t.session || t.session.bill.status === "paid" || t.session.bill.total_paise === 0;
+
+/** Closing a table that still owes money is a lead's call and needs a reason, which goes on record. */
+export function CloseUnpaid({ table, onClose, onSubmit }: { table: BoardTable; onClose: () => void; onSubmit: (reason: string) => Promise<void> }) {
+  return <ReasonDialog title={`Close table ${table.label} without full payment?`} cta="Close unpaid"
+    hint={`${fmt(table.session!.bill.status === "open" ? table.session!.bill.total_paise : table.session!.bill.balance_paise)} hasn't been paid. Take payment in Billing first if you can. Otherwise say why; this is kept in the audit log.`}
+    onClose={onClose} onSubmit={onSubmit} />;
+}
+
 export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, onClose2, onCancelItem }: {
   table: BoardTable | null; lead: boolean; canOrder: boolean; onClose: () => void; onOrder?: (id: string) => void; onSeat: (id: string) => void; onClose2: (t: BoardTable) => void | Promise<void>;
   onCancelItem?: (item: { id: string; name: string }) => void;
@@ -259,7 +274,11 @@ export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, on
               </ul>
             </section>
           ))}
-          <dl className="mt-3 flex justify-between border-t pt-3 text-md font-extrabold"><dt>Total so far</dt><dd className="tnum">{fmt(s.bill.total_paise)}</dd></dl>
+          <dl className="mt-3 border-t pt-3">
+            <div className="flex justify-between text-md font-extrabold"><dt>{s.bill.status === "open" ? "Total so far" : `Bill ${s.bill.invoice_number}`}</dt><dd className="tnum">{fmt(s.bill.total_paise)}</dd></div>
+            {s.bill.status === "issued" && <div className="flex justify-between text-base font-semibold"><dt>Left to pay</dt><dd className="tnum">{fmt(s.bill.balance_paise)}</dd></div>}
+            {s.bill.status === "paid" && <div className="flex items-center gap-1.5 text-base font-semibold text-ok"><Check size={16} aria-hidden /> Paid in full</div>}
+          </dl>
         </>
       )}
     </Dialog>

@@ -19,6 +19,9 @@ router = APIRouter(prefix="/api/v1/operator", tags=["operator"])
 
 KIND = {"call_waiter": "a waiter", "water": "water", "bill": "the bill", "serve": "food to be served", "clean": "a reset", "other": "help"}
 
+HOW = {"cash": "in cash", "upi": "by UPI", "card": "by card", "online": "online"}
+METHOD = {"cash": "cash", "upi": "UPI", "card": "card", "online": "online"}
+
 
 def _mins(seconds: float) -> str:
     s = int(seconds)
@@ -158,7 +161,7 @@ def money_lines(f: dict) -> list[dict]:
             line(level, f"{_n(u.n, 'bill')} issued and not fully paid yet, {_rupees(u.owed)} outstanding.", "Billing", "/app/billing")
         )
     if s["sales_paise"] or f["orders"]:
-        by = ", ".join(f"{k} {_rupees(v['amount_paise'])}" for k, v in s["by_method"].items() if v["amount_paise"])
+        by = ", ".join(f"{METHOD[k]} {_rupees(v['amount_paise'])}" for k, v in s["by_method"].items() if v["amount_paise"])
         out.append(
             line(
                 "normal",
@@ -245,7 +248,7 @@ select * from (
 
 def describe(r) -> tuple[str, str]:
     """(level, sentence) for one recorded event."""
-    table, who, k = f"Table {r['table_label']}", r["who"] or "Someone", r["kind"]
+    table, place, who, k = f"Table {r['table_label']}", f"table {r['table_label']}", r["who"] or "Someone", r["kind"]
     if k == "task_created":
         return "normal", f"{table} needs {KIND.get(r['detail'], 'help')}. Task created."
     if k == "reminded":
@@ -255,22 +258,22 @@ def describe(r) -> tuple[str, str]:
     if k == "escalated_captain":
         return "critical", f"{table}: no answer after 2 minutes. Passed to the captain."
     if k == "acked":
-        return "normal", f"{who} took the task at {table.lower()}."
+        return "normal", f"{who} took the task at {place}."
     if k == "done":
-        return "normal", f"{who} marked the task at {table.lower()} done."
+        return "normal", f"{who} marked the task at {place} done."
     if k == "order":
         return (
             "normal",
-            f"Order {r['note']} placed at {table.lower()} ({'guest phone' if r['detail'] == 'guest' else who}), {_rupees(r['amount'])}.",
+            f"Order {r['note']} placed at {place} ({'guest phone' if r['detail'] == 'guest' else who}), {_rupees(r['amount'])}.",
         )
     if k == "payment":
-        return "normal", f"{table} paid {_rupees(r['amount'])} by {r['detail']}."
+        return "normal", f"{table} paid {_rupees(r['amount'])} {HOW[r['detail']]}."
     if k == "refund":
-        return "attention", f"{who} refunded {_rupees(r['amount'])} at {table.lower()}: {r['note']}."
+        return "attention", f"{who} refunded {_rupees(r['amount'])} at {place}: {r['note']}."
     if k == "session.closed_unpaid":
-        return "critical", f"{who} closed {table.lower()} with {_rupees(r['amount'] or 0)} unpaid: {r['note']}."
+        return "critical", f"{who} closed {place} with {_rupees(r['amount'] or 0)} unpaid: {r['note']}."
     if k == "session.closed":
-        return "normal", f"{who} closed {table.lower()}."
+        return "normal", f"{who} closed {place}."
     if k == "order.item_cancelled":
         return "attention", f"{who} cancelled {r['detail']}: {r['note']}."
     return "normal", k

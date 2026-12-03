@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { BellRing, BookOpen, Check, ChefHat, CircleCheck, ClipboardList, Droplets, Hand, MessageSquare, Plus, QrCode, Receipt, Search, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { fmt } from "@/lib/money";
+import { fmt, splitEqual } from "@/lib/money";
 import { deriveBrand } from "@/lib/theme";
 import { clock } from "@/lib/time";
 import { Alert, Button, Spinner } from "@/ui";
@@ -37,7 +37,7 @@ export function GuestApp() {
   const [phase, setPhase] = useState<Phase>("starting");
   const [menu, setMenu] = useState<LiveMenu | null>(null);
   const [menuError, setMenuError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("menu");
+  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get("tab") === "bill" ? "bill" : "menu"));
   const [cart, setCart] = useState<CartLine[]>(() => {
     try { return JSON.parse(sessionStorage.getItem(`dc-cart-${token}`) ?? "[]") as CartLine[]; } catch { return []; }
   });
@@ -399,30 +399,101 @@ function ServiceTab({ state, accept, onEnded }: { state: GuestState; accept: (s:
   );
 }
 
+const TIPS = [0, 5, 10];
 function BillTab({ state, accept }: { state: GuestState; accept: (s: GuestState) => void }) {
   const { flash, busy, send } = useRequest(accept);
-  const lines = state.orders.flatMap((o) => o.items).filter((i) => i.status !== "cancelled");
+  const bill = state.bill;
+  const [tipPct, setTipPct] = useState(0);
+  const [people, setPeople] = useState(1);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const key = useRef(newKey());
   const asked = state.requests.find((r) => r.kind === "bill");
+
+  const run = async (fn: () => Promise<void>) => {
+    setWorking(true); setError(null);
+    try { await fn(); } catch (e) { setError(e instanceof ApiError ? e.message : "That didn't work. Please try again."); } finally { setWorking(false); }
+  };
+  const getBill = () => run(async () => accept(await api<GuestState>("/guest/bill", { method: "POST" })));
+
+  if (bill.lines.length === 0) return <div className="px-5"><h1 className="font-display text-2xl font-bold">Your bill</h1><p className="mt-8 text-center text-md text-ink-2">Your bill fills in as dishes are ordered.</p></div>;
+
+  // Shares that always add up to what's left: earlier shares take the extra paise.
+  const share = splitEqual(bill.balance_paise, people)[0] ?? 0;
+  const tip = Math.round((share * tipPct) / 100);
+  const pay = () => run(async () => {
+    const r = await api<{ checkout_path: string }>("/guest/payments", {
+      body: { amount_paise: share, tip_paise: tip, idempotency_key: key.current, label: people > 1 ? `Share of ${people}` : "" },
+    });
+    window.location.assign(r.checkout_path);
+  });
+  const paid = bill.status === "paid";
+
   return (
     <div className="px-5">
       <h1 className="font-display text-2xl font-bold">Your bill</h1>
-      {lines.length === 0 ? <p className="mt-8 text-center text-md text-ink-2">Your bill fills in as dishes are ordered.</p> : (
+      {paid && (
+        <div className="mt-4 rounded-2xl bg-ok-soft p-4 text-center" role="status">
+          <CircleCheck size={32} className="mx-auto text-ok" aria-hidden />
+          <p className="mt-2 text-lg font-bold">Paid in full. Thank you!</p>
+          <p className="text-sm text-ink-2">Invoice {bill.invoice_number}</p>
+        </div>
+      )}
+      {bill.status === "issued" && <p className="mt-2 text-sm text-ink-2">Invoice {bill.invoice_number}</p>}
+      <ul className="mt-4 space-y-2 text-md">
+        {bill.lines.map((i, n) => <li key={n} className="flex justify-between gap-3"><span>{i.qty} × {i.name}</span><span className="tnum">{fmt(i.amount_paise)}</span></li>)}
+      </ul>
+      <dl className="mt-4 space-y-1.5 border-t pt-3 text-base text-ink-2">
+        <div className="flex justify-between"><dt>Subtotal</dt><dd className="tnum">{fmt(bill.subtotal_paise)}</dd></div>
+        {bill.discount_paise > 0 && <div className="flex justify-between"><dt>Discount</dt><dd className="tnum">−{fmt(bill.discount_paise)}</dd></div>}
+        <div className="flex justify-between"><dt>Taxes</dt><dd className="tnum">{fmt(bill.tax_paise)}</dd></div>
+        <div className="flex justify-between pt-1 text-lg font-extrabold text-ink"><dt>{bill.status === "open" ? "Total so far" : "Total"}</dt><dd className="tnum">{fmt(bill.total_paise)}</dd></div>
+        {bill.paid_paise > 0 && !paid && <div className="flex justify-between"><dt>Paid so far</dt><dd className="tnum">{fmt(bill.paid_paise)}</dd></div>}
+        {bill.paid_paise > 0 && !paid && <div className="flex justify-between text-md font-bold text-ink"><dt>Left to pay</dt><dd className="tnum">{fmt(bill.balance_paise)}</dd></div>}
+      </dl>
+      {error && <Alert className="mt-4" title="Not done">{error}</Alert>}
+
+      {bill.status === "open" && (
         <>
-          <ul className="mt-4 space-y-2 text-md">
-            {lines.map((i) => <li key={i.id} className="flex justify-between gap-3"><span>{i.qty} × {i.name}</span><span className="tnum">{fmt(i.unit_price_paise * i.qty)}</span></li>)}
-          </ul>
-          <dl className="mt-4 space-y-1.5 border-t pt-3 text-base text-ink-2">
-            <div className="flex justify-between"><dt>Subtotal</dt><dd className="tnum">{fmt(state.bill.subtotal_paise)}</dd></div>
-            <div className="flex justify-between"><dt>Taxes</dt><dd className="tnum">{fmt(state.bill.tax_paise)}</dd></div>
-            <div className="flex justify-between pt-1 text-lg font-extrabold text-ink"><dt>Total so far</dt><dd className="tnum">{fmt(state.bill.total_paise)}</dd></div>
-          </dl>
-          <Button block size="xl" className="mt-6" disabled={busy || !!asked} onClick={() => void send("bill", "Bill")}>
-            {asked ? (asked.status === "acked" ? "Your bill is on its way" : "Bill requested") : "Ask for the bill"}
-          </Button>
-          <p className="mt-3 text-center text-sm text-ink-2">A member of staff will bring the bill to your table.</p>
-          <p role="status" className={cn("mt-4 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-surface", !flash && "hidden")}>{flash}</p>
+          <Button block size="xl" className="mt-6" disabled={working} onClick={() => void getBill()}>{working ? "One moment…" : bill.online ? "Finish and pay" : "Get the final bill"}</Button>
+          <p className="mt-3 text-center text-sm text-ink-2">This closes your order. You can still ask staff to add more.</p>
         </>
       )}
+
+      {bill.status === "issued" && bill.online && bill.balance_paise > 0 && (
+        <>
+          <fieldset className="mt-5">
+            <legend className="mb-2 text-sm font-bold">Splitting the bill?</legend>
+            <div className="flex items-center justify-between rounded-xl border p-2 pl-4">
+              <span className="text-base">{people === 1 ? "One payment" : `${people} people · ${fmt(share)} each`}</span>
+              <div role="group" aria-label="Number of people" className="flex h-10 items-center rounded-lg border text-brand">
+                <button type="button" aria-label="Fewer people" disabled={people === 1} onClick={() => setPeople((n) => Math.max(1, n - 1))} className="grid h-10 w-10 place-items-center disabled:opacity-40">−</button>
+                <span className="tnum min-w-5 text-center font-extrabold">{people}</span>
+                <button type="button" aria-label="More people" onClick={() => setPeople((n) => Math.min(8, n + 1))} className="grid h-10 w-10 place-items-center">+</button>
+              </div>
+            </div>
+            {people > 1 && <p className="mt-1.5 text-xs text-ink-2">Each person pays their share from their own phone. Shares always add up exactly.</p>}
+          </fieldset>
+          <fieldset className="mt-4">
+            <legend className="mb-2 text-sm font-bold">Add a tip? It's optional and goes to the team.</legend>
+            <div className="grid grid-cols-3 gap-2">
+              {TIPS.map((p) => <button key={p} type="button" onClick={() => setTipPct(p)} aria-pressed={tipPct === p} className={cn("h-12 rounded-xl border text-md font-semibold", tipPct === p && "border-brand bg-brand-soft text-brand-strong")}>{p === 0 ? "No tip" : `${p}%`}</button>)}
+            </div>
+          </fieldset>
+          <Button block size="xl" className="mt-6" disabled={working} onClick={() => void pay()}>{working ? "One moment…" : `Pay ${fmt(share + tip)}${people > 1 ? " (your share)" : ""}`}</Button>
+          {bill.held_paise > 0 && <p className="mt-2 text-center text-sm text-ink-2" role="status">Someone at your table is paying {fmt(bill.held_paise)} right now.</p>}
+        </>
+      )}
+
+      {bill.status !== "open" && !paid && (
+        <>
+          <Button block size="lg" variant="secondary" className="mt-3" disabled={busy || !!asked} onClick={() => void send("bill", "Bill")}>
+            {asked ? (asked.status === "acked" ? "Someone is coming to your table" : "Staff have been asked") : "Pay at the table instead"}
+          </Button>
+          <p className="mt-2 text-center text-sm text-ink-2">Cash, card or UPI with a member of staff.</p>
+        </>
+      )}
+      <p role="status" className={cn("mt-4 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-surface", !flash && "hidden")}>{flash}</p>
     </div>
   );
 }

@@ -3,12 +3,14 @@
 A white-labelled, multi-tenant cloud restaurant platform: guest QR ordering, waiter and kitchen apps,
 a live floor, and an E-Operator that turns camera and operational signals into actionable tasks.
 
-> **Status: Phase 3 (live operations).** Restaurants can sign up, set up their profile and brand, invite staff,
-> draw their floor plan, build and publish a menu, define kitchen stations, and set shifts with who covers each
-> section. Guests scan the QR on their table (`/t/<token>`) to order and call for service; the kitchen works from
-> the display at `/kds`; waiters get tasks on `/staff` with automatic escalation; managers watch the room on the
-> live floor. Every restaurant's data is isolated by Postgres row-level security. Billing and payments come next;
-> the design prototype for later screens is at `/prototype` (demo data only).
+> **Status: Phase 4 (checkout and E-Operator).** Restaurants can sign up, set up their brand, staff, floor plan, menu,
+> stations and shifts. Guests scan the QR on their table (`/t/<token>`) to order, call for service, split the bill and
+> pay; the kitchen works from `/kds`; waiters get tasks on `/staff` with automatic escalation; managers watch the live
+> floor; the cashier issues bills, takes payments and closes the till at `/app/billing`; owners get a daily report and
+> E-Operator's plain-language briefing. Every restaurant's data is isolated by Postgres row-level security.
+>
+> **Online payments run on a built-in test gateway: no real money moves.** A real provider is connected once a
+> merchant account exists. Cameras come next; the design prototype for later screens is at `/prototype` (demo data only).
 
 ## Run it
 
@@ -34,7 +36,7 @@ Without SMTP settings, emails (password resets, invites) are not sent: they are 
 ## Tests
 
 ```bash
-cd services/api && uv run pytest                     # API: auth, sessions, CSRF, invites, roles, cross-tenant isolation
+cd services/api && uv run pytest                     # API: auth, isolation, ordering, escalation, billing, payments
 cd apps/web && pnpm test                             # unit tests (Vitest)
 pnpm e2e:app                                         # browser end-to-end on a fresh database, with axe checks
 pnpm build:prototype && pnpm e2e                     # prototype flow + axe

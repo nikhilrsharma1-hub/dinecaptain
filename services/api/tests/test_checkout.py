@@ -323,5 +323,5 @@ async def test_operator_reports_only_what_was_recorded(client, new_client):
     assert any(x["text"].startswith("Waiter Person: 1 open task") for x in team["lines"])
 
     events = [e["text"] for e in (await client.get("/api/v1/operator/timeline")).json()["events"]]
-    assert "Table T01 paid ₹311.85 by cash." in events and "Waiter Person took the task at table t01." in events
-    assert any(e.startswith("Order #1 placed at table t01") for e in events)
+    assert "Table T01 paid ₹311.85 in cash." in events and "Waiter Person took the task at table T01." in events
+    assert any(e.startswith("Order #1 placed at table T01") for e in events)
