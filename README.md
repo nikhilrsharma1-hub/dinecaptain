@@ -7,7 +7,8 @@ a live floor, and an E-Operator that turns camera and operational signals into a
 > stations and shifts. Guests scan the QR on their table (`/t/<token>`) to order, call for service, split the bill and
 > pay; the kitchen works from `/kds`; waiters get tasks on `/staff` with automatic escalation; managers watch the live
 > floor; the cashier issues bills, takes payments and closes the till at `/app/billing`; owners get a daily report and
-> E-Operator's plain-language briefing. Existing CCTV can be connected at `/app/cameras` so a raised hand or an
+> E-Operator's plain-language briefing. Inventory at `/app/inventory` takes stock off as orders come in and
+> takes a dish off the menu when it can't be made. Existing CCTV can be connected at `/app/cameras` so a raised hand or an
 > ungreeted table becomes a task for staff. Every restaurant's data is isolated by Postgres row-level security.
 >
 > **Online payments run on a built-in test gateway: no real money moves.** A real provider is connected once a

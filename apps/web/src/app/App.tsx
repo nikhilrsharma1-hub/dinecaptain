@@ -5,6 +5,7 @@ import { AppLayout } from "./components/AppLayout";
 import { Billing } from "./live/Billing";
 import { CameraAreas } from "./live/CameraAreas";
 import { Cameras } from "./live/Cameras";
+import { Inventory } from "./live/Inventory";
 import { GuestApp } from "./live/GuestApp";
 import { Kitchen } from "./live/Kitchen";
 import { LiveFloor } from "./live/LiveFloor";
@@ -53,7 +54,7 @@ function Root() {
 }
 
 const LEADS = ["owner", "manager", "captain"];
-const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"] };
+const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"], stock: ["owner", "manager", "chef"] };
 
 function RequireWorkspace({ managers, only, children }: { managers?: boolean; only?: keyof typeof ROLES; children?: ReactNode }) {
   const me = useSession((s) => s.me);
@@ -129,6 +130,7 @@ const router = createBrowserRouter([
           { path: "cameras/:cameraId", element: <RequireWorkspace only="leads"><CameraAreas /></RequireWorkspace> },
           { path: "operator", element: <RequireWorkspace only="leads"><Operator /></RequireWorkspace> },
           { path: "billing", element: <RequireWorkspace only="desk"><Billing /></RequireWorkspace> },
+          { path: "inventory", element: <RequireWorkspace only="stock"><Inventory /></RequireWorkspace> },
         ],
       },
       { path: "staff", element: <RequireWorkspace only="floor"><WaiterApp /></RequireWorkspace> },

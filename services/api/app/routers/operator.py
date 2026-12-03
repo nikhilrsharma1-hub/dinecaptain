@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 
-from .. import billing, live, vision
+from .. import billing, live, stock, vision
 from ..db import tx
 from ..deps import Principal, current_principal
 from ..schemas import AskIn
@@ -132,10 +132,49 @@ async def facts(conn) -> dict:
         for t, v in seen.items()
         if t in paid and t in labels and v["state"] == "vacant" and now - v["since"] >= vision.LOOKS_EMPTY_AFTER
     ]
+    stock_out = (
+        await conn.execute(
+            text("select coalesce(array_agg(name order by name), '{}') from menu_items where archived_at is null and stock_out")
+        )
+    ).scalar_one()
     return {
         "tables": tables, "tasks": [dict(t) for t in tasks], "tickets": [dict(t) for t in tickets], "sales": sales, "unpaid": unpaid,
         "sold_out": list(sold_out), "orders": orders, "cameras": cameras, "looks_empty": sorted(empty, key=lambda e: e["label"]),
+        "stock": await stock.alerts(conn), "stock_out": list(stock_out),
     }  # fmt: skip
+
+
+def _qty(q, unit: str) -> str:
+    """Stock is kept in grams, millilitres and pieces; people read kilograms and litres."""
+    q = float(q)
+    if unit == "pc":
+        return f"{q:g}"
+    big = {"g": "kg", "ml": "L"}[unit]
+    return f"{q / 1000:.3g} {big}" if abs(q) >= 1000 else f"{q:g} {unit}"
+
+
+def stock_lines(f: dict) -> list[dict]:
+    out, src, link = [], "Inventory", "/app/inventory"
+    gone = [a["name"] for a in f["stock"] if a["state"] == "out"]
+    if gone or f["stock_out"]:
+        text_ = f"Out of stock: {', '.join(gone[:6])}." if gone else "Some ingredients can't cover another serving."
+        if f["stock_out"]:
+            text_ += f" Off the menu because of it: {', '.join(f['stock_out'][:6])}{' and more' if len(f['stock_out']) > 6 else ''}."
+        out.append(line("attention", text_, src, link))
+    wrong = [a["name"] for a in f["stock"] if a["state"] == "recount"]
+    if wrong:
+        out.append(
+            line(
+                "attention",
+                f"The stock figure for {', '.join(wrong[:6])} has gone below zero, so the last count was off. Count the shelf to correct it.",
+                src,
+                link,
+            )
+        )
+    low = [f"{a['name']} ({_qty(a['on_hand'], a['unit'])} left)" for a in f["stock"] if a["state"] == "low"]
+    if low:
+        out.append(line("normal", f"Running low: {', '.join(low[:6])}{' and more' if len(low) > 6 else ''}.", src, link))
+    return out
 
 
 def line(level: str, text_: str, source: str, link: str | None = None) -> dict:
@@ -301,6 +340,7 @@ def briefing_lines(f: dict) -> list[dict]:
                 "/app/menu",
             )
         )
+    out += stock_lines(f)
     out += camera_lines(f)
     order = {"critical": 0, "attention": 1, "normal": 2}
     return sorted(out, key=lambda x: order[x["level"]])

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, ArrowLeft, Check, ChefHat, Clock, Flame, ListOrdered, LogOut, Smartphone, User, Wifi, WifiOff } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, Check, ChefHat, Clock, Flame, ListOrdered, LogOut, Smartphone, User, Wifi, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { clock, mmss } from "@/lib/time";
 import { Alert, Spinner } from "@/ui";
@@ -48,6 +48,7 @@ export function Kitchen() {
           ))}
         </div>
         <button onClick={() => setAllDay((v) => !v)} aria-pressed={allDay} className={cn("hidden h-12 items-center gap-2 rounded-xl px-3 text-sm font-bold lg:flex", allDay ? "bg-surface-3 text-ink" : "text-ink-2")}><ListOrdered size={18} aria-hidden /> All-day</button>
+        {["owner", "manager", "chef"].includes(me.active!.role) && <Link to="/app/inventory" className="flex h-12 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-bold text-ink-2 hover:text-ink"><Boxes size={18} aria-hidden /> <span className="hidden sm:inline">Stock</span><span className="sr-only sm:hidden">Stock</span></Link>}
         <div className="hidden text-right md:block">
           <p className="tnum text-lg font-extrabold">{clock(new Date())}</p>
           <p role="status" className={cn("flex items-center justify-end gap-1 text-2xs font-semibold", live.online ? "text-ok" : "text-warn")}>{live.online ? <><Wifi size={11} aria-hidden /> Live</> : <><WifiOff size={11} aria-hidden /> Reconnecting</>}</p>

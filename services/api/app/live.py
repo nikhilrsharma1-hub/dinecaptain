@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
+from . import stock
 from .db import tx
 from .errors import ApiError, not_found
 from .events import emit
@@ -138,7 +139,11 @@ async def live_menu(conn, outlet_id: uuid.UUID) -> dict:
     if last is None:
         raise ApiError(409, "menu_not_published", "The menu isn't available yet. Please ask a member of staff.")
     live = {
-        str(r.id): r.available for r in (await conn.execute(text("select id, available from menu_items where archived_at is null"))).all()
+        str(r.id): r.available
+        # Sold out by hand (available = false) or because an ingredient has run out (stock_out).
+        for r in (
+            await conn.execute(text("select id, available and not stock_out as available from menu_items where archived_at is null"))
+        ).all()
     }
     cats = [
         {
@@ -270,6 +275,7 @@ async def place_order(
             ),
             ln | {"t": tid, "ord": order_id},
         )
+    await stock.use_for_order(conn, tid, order_id)
     await emit(conn, tid, "order", session_id)
     return order_id, True
 

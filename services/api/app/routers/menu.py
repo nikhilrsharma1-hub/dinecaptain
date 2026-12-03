@@ -20,7 +20,7 @@ async def draft_tree(conn) -> list[dict]:
     """The editable menu as a tree: categories → items → modifier groups → options."""
     cats = (await conn.execute(text("select id, name from menu_categories where archived_at is null order by sort, name"))).mappings().all()
     items = (await conn.execute(text(
-        "select id, category_id, name, description, price_paise, tax_bps, diet, allergens, station_id, prep_minutes, available "
+        "select id, category_id, name, description, price_paise, tax_bps, diet, allergens, station_id, prep_minutes, available, stock_out "
         "from menu_items where archived_at is null order by sort, name"))).mappings().all()  # fmt: skip
     groups = (
         (await conn.execute(text("select id, item_id, name, min_select, max_select from modifier_groups order by sort, name")))
@@ -56,7 +56,11 @@ async def draft_tree(conn) -> list[dict]:
 
 def publishable(tree: list[dict]) -> list[dict]:
     """What guests see: drop empty categories. Sold-out is live state, not part of a published version."""
-    return [{**c, "items": [{k: v for k, v in i.items() if k != "available"} for i in c["items"]]} for c in tree if c["items"]]
+    return [
+        {**c, "items": [{k: v for k, v in i.items() if k not in ("available", "stock_out")} for i in c["items"]]}
+        for c in tree
+        if c["items"]
+    ]
 
 
 def _same(snapshot: list[dict], tree: list[dict]) -> bool:
