@@ -1,0 +1,30 @@
+# Override for a server where another web server (the "edge") already holds ports 80/443.
+#   docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml ...
+# deploy.sh, rollback.sh and the backup scripts add it when COMPOSE_OVERRIDE=docker-compose.edge.yml is set in
+# infra/deploy/.env. The web container publishes no ports; it joins the edge's Docker network under EDGE_ALIAS
+# and serves plain HTTP on :80, plus the certificate check on :8081 (see infra/caddy/Caddyfile.edge).
+#
+# Names on a shared network: other projects' containers there may also be called "web" or "api". The web
+# container is on that network, so it must not look up the plain name "api": it could reach another project's API.
+# The API gets a name nobody else uses on the private network, and the web server proxies to that.
+services:
+  api:
+    networks: !override
+      private:
+        aliases: [dinecaptain-api-upstream]
+      egress: {}
+
+  web:
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.edge", "--adapter", "caddyfile"]
+    environment:
+      API_UPSTREAM: dinecaptain-api-upstream:8000
+    ports: !reset []
+    networks: !override
+      private: {}
+      edge:
+        aliases: ["${EDGE_ALIAS:-dinecaptain-web}"]
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:-edge}

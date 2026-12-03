@@ -143,10 +143,47 @@ needs opening on the restaurant's network. To run a worker on this server instea
 Automatic HTTPS for restaurants' own domains needs DineCaptain's web server to receive port 443 directly.
 
 - **Ports 80/443 free:** nothing to do.
-- **Another web server holds them:** either route by hostname at the TCP level from that server to DineCaptain
-  (set `HTTP_PORT`/`HTTPS_PORT` to spare ports), or make DineCaptain's Caddy the front door and proxy the other
-  sites through it. Which is right depends on what the preflight finds; decide before step 4. Do not stop the
-  existing service to free the ports.
+- **Another Caddy already holds them (a shared "edge" proxy):** run DineCaptain behind it. The edge issues the
+  certificates and forwards DineCaptain's hostnames over its Docker network. DineCaptain publishes no ports.
+  This is tested in CI (`stack-edge` job). Do not stop the existing service to free the ports.
+
+  1. In `infra/deploy/.env`, uncomment and fill in the shared-proxy lines:
+     ```
+     COMPOSE_OVERRIDE=docker-compose.edge.yml
+     EDGE_NETWORK=edge                 # the edge's Docker network
+     EDGE_ALIAS=dinecaptain-web        # unique per install on the server
+     COMPOSE_PROJECT_NAME=dinecaptain  # unique per install on the server
+     ```
+     `deploy.sh`, `rollback.sh` and the backup scripts pick up the override by themselves.
+  2. Add a site file to the edge and reload it. In outline:
+     ```
+     # one global option in the edge's main Caddyfile:
+     #   on_demand_tls { ask http://dinecaptain-web:8081/api/internal/tls-ask }
+     app.example.com, edge.example.com {
+     	reverse_proxy dinecaptain-web:80
+     }
+     *.example.com {
+     	tls {
+     		on_demand
+     	}
+     	reverse_proxy dinecaptain-web:80
+     }
+     https:// {            # restaurants' own verified domains
+     	tls {
+     		on_demand
+     	}
+     	reverse_proxy dinecaptain-web:80
+     }
+     ```
+     The ask port (8081) answers only the certificate check and is reachable only on the edge's network.
+     `*.example.com` gets one certificate per restaurant address on demand, not a wildcard certificate, so
+     no DNS plugin is needed. Validate (`caddy validate`) before reloading, and check the edge's other sites
+     before and after.
+  3. Names on a shared network: other projects may also have containers called `web` or `api` there. The
+     override gives DineCaptain's API a name of its own (`dinecaptain-api-upstream`) on its private network,
+     and the web server proxies to that, never to the plain name `api`.
+- **Another kind of web server holds them (nginx, Traefik):** either route by hostname at the TCP level to
+  DineCaptain (set `HTTP_PORT`/`HTTPS_PORT` to spare ports), or adapt the steps above for that server.
 
 ## What has and has not been proven
 

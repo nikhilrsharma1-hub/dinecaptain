@@ -121,3 +121,45 @@ jobs:
       - run: bash infra/smoke-prod.sh
       - if: failure()
         run: docker compose -f docker-compose.prod.yml --env-file infra/deploy/.env logs --no-color
+
+  stack-edge:
+    # The production stack behind a shared proxy that already holds 80/443 (docker-compose.edge.yml), as on a
+    # server that hosts other sites: the proxy issues certificates after asking DineCaptain, guests keep their
+    # own address, and the proxy's other site keeps working.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: A shared proxy with another site on it
+        run: |
+          docker network create edge
+          docker run -d --name test-edge --network edge -p 80:80 -p 443:443 \
+            -v "$PWD/infra/edge-test/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10.2-alpine
+      - name: Settings for a throwaway install behind the proxy
+        run: |
+          {
+            echo "APP_HOST=localhost"
+            echo "BASE_DOMAIN=dinecaptain.localhost"
+            echo "EDGE_HOSTNAME=edge.dinecaptain.localhost"
+            echo "EDGE_IPS='[\"203.0.113.10\"]'"
+            echo "ACME_EMAIL=ci@example.com"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "DC_APP_PASSWORD=$(openssl rand -hex 24)"
+            echo "DC_CAMERA_SECRET_KEY=$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+            echo "COMPOSE_OVERRIDE=docker-compose.edge.yml"
+            echo "EDGE_NETWORK=edge"
+            echo "EDGE_ALIAS=dinecaptain-web"
+          } > infra/deploy/.env
+          chmod 600 infra/deploy/.env
+      # Start it the way deploy.sh does: the settings file is read by the shell first, then by compose.
+      - run: set -a && . infra/deploy/.env && set +a && docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env up --build -d --wait --wait-timeout 240 db api web
+      - name: No ports published by DineCaptain
+        run: |
+          test -z "$(docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env ps --format '{{.Publishers}}' | grep -E '0\.0\.0\.0|::' || true)"
+      - run: bash infra/smoke-prod.sh
+      - run: bash infra/edge-test/client-ip.sh test-edge edge
+      - name: The proxy's other site still answers
+        run: curl -k -fsS --resolve other.localhost:443:127.0.0.1 https://other.localhost/ | grep -qx 'other site'
+      - if: failure()
+        run: |
+          docker logs test-edge
+          docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env logs --no-color

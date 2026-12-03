@@ -19,7 +19,7 @@ pg() {
   if [ -n "${BACKUP_PG_URL:-}" ]; then
     "$tool" -d "$BACKUP_PG_URL/$db" "$@"
   else
-    docker compose -f "$ROOT/docker-compose.prod.yml" --env-file "$ENV_FILE" exec -T db "$tool" -U postgres -d "$db" "$@"
+    docker compose -f "$ROOT/docker-compose.prod.yml" ${COMPOSE_OVERRIDE:+-f "$ROOT/$COMPOSE_OVERRIDE"} --env-file "$ENV_FILE" exec -T db "$tool" -U postgres -d "$db" "$@"
   fi
 }
 sql() { pg psql "$1" -X -A -t -v ON_ERROR_STOP=1 -c "$2"; }

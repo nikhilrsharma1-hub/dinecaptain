@@ -126,6 +126,8 @@ Known limits, stated plainly:
 - [x] Security review with fixes: `docs/SECURITY_REVIEW.md`. Weekly dependency audit in CI.
 - [x] Load test: `docs/LOAD_TEST.md`.
 - [x] CI: the production stack is started on a throwaway machine and checked over HTTPS; the backup and restore drill run on every change.
+- [x] Behind a shared proxy (`docker-compose.edge.yml`, `infra/caddy/Caddyfile.edge`): for a server whose ports 80/443 already belong to another Caddy. DineCaptain publishes no ports, the proxy issues certificates after asking DineCaptain, guests keep their own address for rate limits, and the API has a private name of its own so a shared network can't route to another project's `api`. CI job `stack-edge` proves it against a stand-in proxy with another site on it.
+- [x] `infra/deploy/.env.production.example` is now in git (a `.gitignore` rule had kept it out).
 - [ ] Run on the real server: needs the owner's go-ahead, server access, the base domain, SMTP and an off-server backup location. Steps are in `docs/DEPLOY.md`.
 
 Known limits:

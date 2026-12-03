@@ -4,6 +4,7 @@ dist-*/
 .env
 .env.*
 !.env.example
+!infra/deploy/.env.production.example
 *.tsbuildinfo
 .DS_Store
 test-results/
