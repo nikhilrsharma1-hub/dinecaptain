@@ -58,7 +58,7 @@ export interface Me {
 export interface OnboardingStep { step: string; status: "not_started" | "in_progress" | "done" | "skipped"; data: Record<string, unknown>; available: boolean }
 export interface Onboarding { steps: OnboardingStep[]; done: number; total: number }
 export interface Tenant {
-  id: string; name: string; slug: string; restaurant_type: string | null; status: string;
+  id: string; name: string; slug: string; restaurant_type: string | null; status: string; table_access: TableAccess;
   branding: { primary_color: string; display_font: string; receipt_header: string | null; show_endorsement: boolean };
   domains: { hostname: string; kind: string; status: string }[];
 }
@@ -204,9 +204,27 @@ export interface CamerasData {
   can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; now: string;
 }
 
-export interface DomainRecord { type: "CNAME" | "TXT"; name: string; value: string; purpose: string }
-export interface DomainRow { id: string; hostname: string; kind: "default" | "custom"; status: "pending" | "verified" | "active"; verified_at: string | null; checked_at: string | null; check_detail: string | null; records: DomainRecord[] }
-export interface DomainsData { enabled: boolean; can_manage: boolean; max_custom: number; domains: DomainRow[] }
+export interface DomainRecord { type: "CNAME" | "TXT" | "A"; name: string; host: string; value: string; purpose: string }
+export interface DomainCheck { ownership: "ok" | "missing"; routing: "ok" | "missing" | "wrong"; hints: string[] }
+export interface DomainRow {
+  id: string; hostname: string; kind: "default" | "former" | "custom"; mode: "cname" | "apex"; status: "pending" | "verified" | "active";
+  verified_at: string | null; checked_at: string | null; check_detail: string | null; check: DomainCheck | null;
+  records: DomainRecord[]; share_path: string | null;
+}
+export interface DomainsData {
+  enabled: boolean; can_manage: boolean; max_custom: number; base_domain: string; slug: string; edge_hostname: string;
+  bare_domains: boolean; renames_left: number; domains: DomainRow[];
+}
+export interface DnsSteps {
+  restaurant: string; hostname: string; zone: string; mode: "cname" | "apex"; status: "pending" | "active";
+  records: DomainRecord[]; check_detail: string | null; check: DomainCheck | null; checked_at: string | null;
+}
+export type TableAccess = "guest_starts" | "staff_opens";
+export interface QrTable { id: string; label: string; seats: number; url: string }
+export interface QrKit {
+  restaurant: { name: string; primary_color: string; display_font: string }; host: string; menu_url: string;
+  table_access: TableAccess; sections: { id: string; name: string; tables: QrTable[] }[];
+}
 
 export type StockUnit = "g" | "ml" | "pc";
 export interface Ingredient { id: string; name: string; unit: StockUnit; on_hand: number; reorder_at: number; auto_sold_out: boolean; supplier_id: string | null; used_7d: number; wasted_7d: number; state: "ok" | "low" | "out" | "recount" }

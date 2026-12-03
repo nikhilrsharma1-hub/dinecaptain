@@ -10,7 +10,10 @@ Role = Literal["owner", "manager", "captain", "waiter", "chef", "cashier", "clea
 InviteRole = Literal["manager", "captain", "waiter", "chef", "cashier", "cleaner"]
 RestaurantType = Literal["fine_dining", "casual_dining", "cafe", "qsr", "bar", "cloud_kitchen", "other"]
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$")
-RESERVED_SLUGS = {"www", "app", "api", "admin", "mail", "static", "assets", "help", "support", "status", "dinecaptain", "demo"}
+RESERVED_SLUGS = {
+    "www", "app", "api", "admin", "mail", "static", "assets", "help", "support", "status", "dinecaptain", "demo",
+    "edge", "staging", "dev", "test", "menu", "billing", "docs", "blog", "cdn", "ns1", "ns2", "smtp", "ftp",
+}  # fmt: skip
 
 
 class In(BaseModel):
@@ -85,6 +88,24 @@ class ProfileIn(In):
 class TenantPatch(In):
     name: str | None = Field(default=None, min_length=2, max_length=80)
     restaurant_type: RestaurantType | None = None
+
+
+class AddressIn(In):
+    slug: str = Field(min_length=1, max_length=40)
+
+    @field_validator("slug")
+    @classmethod
+    def _slug(cls, v: str) -> str:
+        v = v.lower()
+        if not SLUG_RE.match(v):
+            raise ValueError("Use 3–40 lowercase letters, numbers or hyphens.")
+        if v in RESERVED_SLUGS:
+            raise ValueError("This address is reserved.")
+        return v
+
+
+class TableAccessIn(In):
+    table_access: Literal["guest_starts", "staff_opens"]
 
 
 class DomainIn(In):

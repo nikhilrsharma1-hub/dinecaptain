@@ -18,7 +18,24 @@ from .db import dispose, tx
 from .deps import UNSAFE
 from .errors import ApiError, api_error_handler, validation_handler
 from .events import hub
-from .routers import auth, billing, cameras, domains, floor, guest, inventory, kds, menu, operator, ops, payments, shifts, staff, workspace
+from .routers import (
+    auth,
+    billing,
+    cameras,
+    domains,
+    floor,
+    guest,
+    inventory,
+    kds,
+    menu,
+    operator,
+    ops,
+    payments,
+    qrkit,
+    shifts,
+    staff,
+    workspace,
+)
 
 VERSION = "0.1.0"
 
@@ -35,12 +52,19 @@ log = structlog.get_logger("api")
 
 
 async def scheduler(stop: asyncio.Event) -> None:
-    """Escalates unanswered tasks. Safe to run in every API process: rows are claimed with SKIP LOCKED."""
+    """Escalates unanswered tasks and re-checks domains waiting for DNS. Safe to run in every API process: rows are claimed with SKIP LOCKED."""
+    tick = 0
     while not stop.is_set():
         try:
             await live.run_escalations()
         except Exception as e:  # noqa: BLE001 - a database blip must not kill the loop
             log.warning("escalation_tick_failed", error=type(e).__name__)
+        tick += 1
+        if tick % 12 == 0 and get_settings().edge_hostname:  # about once a minute: domains waiting for DNS
+            try:
+                await domains.recheck_pending()
+            except Exception as e:  # noqa: BLE001
+                log.warning("domain_recheck_tick_failed", error=type(e).__name__)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), 5)
 
@@ -168,6 +192,7 @@ def create_app() -> FastAPI:
         cameras.router,
         domains.router,
         inventory.router,
+        qrkit.router,
         domains.internal,
     ):
         app.include_router(r)

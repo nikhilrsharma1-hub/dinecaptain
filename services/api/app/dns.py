@@ -35,3 +35,14 @@ async def addresses(name: str) -> set[str]:
 
     a, aaaa = await asyncio.gather(one("A"), one("AAAA"))
     return a | aaaa
+
+
+async def cname(name: str) -> str | None:
+    """The CNAME target at a name (without the trailing dot), or None."""
+    try:
+        answer = await _resolver().resolve(name, "CNAME")
+    except (dns.exception.DNSException, OSError):  # no such name, no CNAME, timeout, resolver unreachable
+        return None
+    for r in answer:
+        return str(r.target).rstrip(".").lower()
+    return None

@@ -11,6 +11,10 @@ a live floor, and an E-Operator that turns camera and operational signals into a
 > takes a dish off the menu when it can't be made. Existing CCTV can be connected at `/app/cameras` so a raised hand or an
 > ungreeted table becomes a task for staff. Every restaurant's data is isolated by Postgres row-level security.
 >
+> **QR codes and addresses:** owners print branded table cards and a restaurant menu code at `/app/qr`, choose whether
+> staff open tables before a code works, rename their included `<name>` address without breaking printed codes, and connect
+> their own domain or subdomain with step-by-step DNS help they can forward to their web person.
+>
 > **Online payments run on a built-in test gateway: no real money moves.** A real provider is connected once a
 > merchant account exists.
 >

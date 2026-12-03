@@ -129,21 +129,23 @@ test("the owner starts connecting their own domain and sees exactly what to add 
   const tag = uid();
   await signUp(page, "Asha Rao", `domain.${tag}@example.com`, `Domain House ${tag}`);
   await page.goto("/app/settings");
-  const list = page.getByRole("list", { name: "Web addresses" });
-  await expect(list.getByText("Included")).toBeVisible();
-  await page.getByLabel("Use your own domain").fill("yourrestaurant.in");
+  // The included address is live from the start.
+  await expect(page.getByRole("heading", { name: "Your DineCaptain address" })).toBeVisible();
+  await expect(page.getByText(/^https:\/\/domain-house-.*\.dinecaptain\.localhost$/)).toBeVisible();
+  await page.getByLabel("Connect a domain").fill("10.0.0.5");
   await page.getByRole("button", { name: "Add domain" }).click();
-  await expect(page.getByText("Use a subdomain you control, like order.yourrestaurant.in.")).toBeVisible();
+  await expect(page.getByText("Enter a domain name, not an IP address.")).toBeVisible();
   const host = `order.dc-e2e-${tag}.in`;
-  await page.getByLabel("Use your own domain").fill(`https://${host.toUpperCase()}/`);
+  await page.getByLabel("Connect a domain").fill(`https://${host.toUpperCase()}/`);
   await page.getByRole("button", { name: "Add domain" }).click();
+  const list = page.getByRole("list", { name: "Your domains" });
   const row = list.getByRole("listitem", { name: host });
   await expect(row.getByText("Waiting for DNS")).toBeVisible();
   await expect(row.getByText(`_dc-verify.${host}`)).toBeVisible();
-  await expect(row.getByText("edge.dinecaptain.test")).toBeVisible();
+  await expect(row.getByText("edge.dinecaptain.test", { exact: true })).toBeVisible();
   // Nothing is in DNS for this made-up name, so it must not go live.
-  await row.getByRole("button", { name: "Check DNS now" }).click();
-  await expect(row.getByText(/couldn't find the TXT record yet/)).toBeVisible({ timeout: 20_000 });
+  await row.getByRole("button", { name: "Check now" }).click();
+  await expect(row.getByText(/Neither the CNAME nor the TXT record shows yet/)).toBeVisible({ timeout: 20_000 });
   await axe(page, "domains");
   if (process.env.DC_SHOTS) await page.screenshot({ path: `${process.env.DC_SHOTS}/07-domains-${test.info().project.name}.png`, fullPage: true });
   await row.getByRole("button", { name: `Remove ${host}` }).click();

@@ -11,8 +11,8 @@ from .conftest import signup, uniq
 
 @pytest.fixture
 def zone(monkeypatch):
-    """A pretend DNS: {name: [txt values]} and {name: {addresses}}."""
-    records = {"txt": {}, "a": {"edge.dc.test": {"203.0.113.10"}}}
+    """A pretend DNS: {name: [txt values]}, {name: {addresses}} and {name: cname target}."""
+    records = {"txt": {}, "a": {"edge.dc.test": {"203.0.113.10"}}, "cname": {}}
 
     async def txt(name):
         return records["txt"].get(name, [])
@@ -21,7 +21,12 @@ def zone(monkeypatch):
         return set(records["a"].get(name, set()))
 
     monkeypatch.setattr(dns, "txt", txt)
+
+    async def cname(name):
+        return records["cname"].get(name)
+
     monkeypatch.setattr(dns, "addresses", addresses)
+    monkeypatch.setattr(dns, "cname", cname)
     monkeypatch.setattr(get_settings(), "edge_hostname", "edge.dc.test")
     return records
 
@@ -42,8 +47,9 @@ async def test_domain_goes_live_only_with_both_records(client, new_client, zone)
     d = custom(r.json())[0]
     assert d["hostname"] == host and d["status"] == "pending"
     cname, txt = d["records"]
-    assert cname == {"type": "CNAME", "name": host, "value": "edge.dc.test", "purpose": cname["purpose"]}
-    assert txt["name"] == f"_dc-verify.{host}" and txt["value"].startswith("dc-verify=")
+    assert cname == {"type": "CNAME", "name": host, "host": "order", "value": "edge.dc.test", "purpose": cname["purpose"]}
+    assert txt["name"] == f"_dc-verify.{host}" and txt["host"] == "_dc-verify.order" and txt["value"].startswith("dc-verify=")
+    assert d["mode"] == "cname" and d["share_path"].startswith("/dns-steps/")
     assert await live(client, host) == 403
 
     # Nothing in DNS yet.

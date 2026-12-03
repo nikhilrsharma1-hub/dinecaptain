@@ -1,4 +1,4 @@
-import { Building2, Cctv, ChefHat, ClipboardCheck, LayoutGrid, Link2, Map, Palette, Plug, Receipt, Rocket, Sparkles, Users, UtensilsCrossed } from "lucide-react";
+import { Building2, Cctv, ChefHat, ClipboardCheck, LayoutGrid, Link2, Map, Palette, QrCode, Receipt, Rocket, Sparkles, Users, UtensilsCrossed } from "lucide-react";
 
 export const STEPS: Record<string, { label: string; body: string; icon: typeof Building2; phase?: number }> = {
   profile: { label: "Restaurant profile", body: "Name, type, outlet address and time zone.", icon: Building2 },
@@ -10,7 +10,7 @@ export const STEPS: Record<string, { label: string; body: string; icon: typeof B
   menu: { label: "Menu", body: "Dishes, prices, veg marks and modifiers.", icon: UtensilsCrossed },
   kitchen: { label: "Kitchen stations", body: "Route dishes to the right station display.", icon: ChefHat },
   billing: { label: "Billing and GST", body: "GSTIN, taxes, service charge and receipts.", icon: Receipt, phase: 4 },
-  applications: { label: "Apps and payments", body: "UPI, card terminals and delivery partners.", icon: Plug, phase: 6 },
+  applications: { label: "QR codes and links", body: "Print table codes and your restaurant code, and connect your own domain.", icon: QrCode },
   eoperator: { label: "E-Operator", body: "What the AI operator watches and who it alerts.", icon: Sparkles, phase: 3 },
   golive: { label: "Go live", body: "A final check, then open for service.", icon: Rocket, phase: 4 },
 };
@@ -27,4 +27,5 @@ export const STEP_LINK: Record<string, string> = {
   kitchen: "/app/menu?tab=stations",
   cameras: "/app/cameras",
   mapping: "/app/cameras",
+  applications: "/app/qr",
 };
