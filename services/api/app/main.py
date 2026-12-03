@@ -28,6 +28,7 @@ from .routers import (
     guest,
     inventory,
     kds,
+    media,
     members,
     menu,
     offers,
@@ -206,6 +207,8 @@ def create_app() -> FastAPI:
         takeaway.router,
         offers.router,
         growthops.router,
+        media.router,
+        media.internal,
         domains.internal,
     ):
         app.include_router(r)

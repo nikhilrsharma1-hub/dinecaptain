@@ -135,8 +135,21 @@ right. Printed QR codes always use the platform address, so they keep working wh
 ## Cameras
 
 Most restaurants run the vision worker on a small computer on site (see `services/vision/README.md`); nothing
-needs opening on the restaurant's network. To run a worker on this server instead, put a pose model at
-`./models/pose.onnx`, set `DCV_TOKEN` in `.env`, and add `--profile vision` to the compose commands.
+needs opening on the restaurant's network.
+
+To read cameras on this server instead:
+
+- **Worker:** put a YOLOX person model at `./models/person.onnx` and a pose model at `./models/pose.onnx`, set
+  `DCV_TOKEN` in `.env`, and add `--profile vision` to the compose commands. `VISION_CPUS`, `VISION_MEMORY` and
+  `VISION_THREADS` keep it inside a fixed budget on a shared server.
+- **Media server (relayed cameras and live view):** add `--profile media` and set in `.env`
+  `MEDIA_RTSP_INTERNAL=rtsp://dinecaptain-media:8554`. It turns on "Watch live" (HLS through this site's own
+  address at `/media/`, nothing else exposed) and lets the cloud worker read relayed cameras inside the private
+  network. Every publish and view is checked by the API with a short-lived token for that one camera.
+- **Site connectors at restaurants** push their cameras in over RTSP, so the media server's RTSP port must be
+  reachable from outside: publish it (ideally as RTSPS with a certificate) on a port the host firewall allows, then
+  set `MEDIA_PUBLISH_URL` (for example `rtsps://media.dinecaptain.com:8322`). Until it is set, connectors wait and
+  the Cameras page says relaying isn't open. On a shared server this is a firewall change for the host's owner.
 
 ## If the server already hosts other sites
 

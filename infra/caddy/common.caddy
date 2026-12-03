@@ -7,6 +7,12 @@ handle /api/internal/* {
 	respond 404
 }
 
+# Live camera view (HLS) from the media server, when it runs. Each request carries a short-lived token the media
+# server checks with the API; without the media profile this simply answers 502.
+handle_path /media/* {
+	reverse_proxy {$MEDIA_UPSTREAM:dinecaptain-media:8888}
+}
+
 handle /api/* {
 	# Nothing the app sends is large; refuse oversized bodies before they reach the API.
 	request_body {
@@ -28,6 +34,6 @@ header {
 	Referrer-Policy strict-origin-when-cross-origin
 	X-Frame-Options DENY
 	Permissions-Policy "camera=(), microphone=(), geolocation=()"
-	Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 	-Server
 }

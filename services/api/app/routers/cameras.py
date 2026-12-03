@@ -19,6 +19,7 @@ from ..errors import ApiError, not_found
 from ..events import emit
 from ..schemas import CameraIn, CameraPatch, HeartbeatIn, ObservationsIn, SnapshotIn, WorkerIn, ZonesIn
 from ..security import new_token, token_hash
+from . import media  # noqa: E402
 from .floor import current_outlet
 
 router = APIRouter(prefix="/api/v1", tags=["cameras"])
@@ -27,7 +28,8 @@ MAX_CAMERAS = 32
 TOKEN_PREFIX = "dcv_"  # noqa: S105 - a label that makes leaked tokens recognisable, not a secret
 CAM_COLS = (
     "id, name, section_id, source_kind, network, stream_label, enabled, modules, health, health_detail, last_heartbeat_at, last_frame_at, "
-    "fps, width, height, snapshot_at, snapshot_requested_at, mapping_version, mapping_checked_at, (snapshot is not null) has_snapshot"
+    "fps, width, height, snapshot_at, snapshot_requested_at, mapping_version, mapping_checked_at, (snapshot is not null) has_snapshot, "
+    "connector_id, relay_status, stages"
 )
 
 
@@ -101,6 +103,11 @@ async def cameras_payload(conn, p: Principal) -> dict:
             dict(w) | {"online": w["last_seen_at"] is not None and now - w["last_seen_at"] <= vision.HEARTBEAT_GRACE} for w in workers
         ],
         "recent": [dict(r) for r in recent],
+        "connectors": [
+            dict(x) | {"online": x["last_seen_at"] is not None and now - x["last_seen_at"] <= vision.HEARTBEAT_GRACE * 3}
+            for x in await media.connectors_payload(conn)
+        ],
+        "media": {"live": media.enabled(), "publish_ready": bool(get_settings().media_publish_url)},
         "can_manage": p.role in MANAGERS,
         "fixtures_allowed": not get_settings().is_prod,
         "thresholds": {"raised_hand": vision.RAISED_HAND_MIN, "occupancy": vision.OCCUPANCY_MIN},
@@ -126,10 +133,24 @@ async def _section_ok(conn, section_id: uuid.UUID | None) -> None:
 @router.post("/cameras", status_code=201)
 async def add_camera(body: CameraIn, p: Principal = Depends(current_principal)):
     tid = p.require_role(*MANAGERS)
-    label = await streams.validate(body.source_kind, body.network, body.stream_url)
+    relayed = body.source_kind == "connector"
+    # A relayed camera's address is on the restaurant's own network: private addresses are expected.
+    label = await streams.validate("rtsp" if relayed else body.source_kind, "onsite" if relayed else body.network, body.stream_url)
     async with tx(tid, p.user_id) as conn:
         outlet = await current_outlet(conn)
         await _section_ok(conn, body.section_id)
+        if relayed and not (
+            body.connector_id
+            and (
+                await conn.execute(text("select 1 from site_connectors where id = :c and revoked_at is null"), {"c": body.connector_id})
+            ).first()
+        ):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Some fields need attention.",
+                {"connector_id": "Choose the site connector that reaches this camera."},
+            )
         n = (
             await conn.execute(text("select count(*) from cameras where outlet_id = :o and archived_at is null"), {"o": outlet})
         ).scalar_one()
@@ -138,12 +159,12 @@ async def add_camera(body: CameraIn, p: Principal = Depends(current_principal)):
         cid = (
             await conn.execute(
                 text(
-                    "insert into cameras (tenant_id, outlet_id, section_id, name, source_kind, network, stream_enc, stream_label, modules) "
-                    "values (:t, :o, :s, :n, :k, :net, :enc, :label, :m) returning id"
+                    "insert into cameras (tenant_id, outlet_id, section_id, name, source_kind, network, stream_enc, stream_label, modules, connector_id) "
+                    "values (:t, :o, :s, :n, :k, :net, :enc, :label, :m, :conn) returning id"
                 ),
                 {
                     "t": tid, "o": outlet, "s": body.section_id, "n": body.name, "k": body.source_kind, "net": body.network,
-                    "enc": streams.seal(body.stream_url), "label": label, "m": sorted(set(body.modules)),
+                    "enc": streams.seal(body.stream_url), "label": label, "m": sorted(set(body.modules)), "conn": body.connector_id if relayed else None,
                 },
             )
         ).scalar_one()  # fmt: skip
@@ -405,12 +426,19 @@ async def worker_config(w: Worker = Depends(current_worker)):
         )
     out = []
     for c in cams:
-        url = streams.unseal(c["stream_enc"])
+        if c["source_kind"] == "connector":
+            if not media.enabled():
+                continue  # relayed cameras need the cloud media server
+            url, kind, network = media.worker_stream(c["id"]), "rtsp", "onsite"  # read from the media server, inside the cloud
+        else:
+            url, kind, network = streams.unseal(c["stream_enc"]), c["source_kind"], c["network"]
         if url is None:
             continue  # the encryption key changed; a manager has to enter the address again
         out.append(
-            {k: c[k] for k in ("id", "name", "source_kind", "network", "modules", "mapping_version", "want_snapshot")}
+            {k: c[k] for k in ("id", "name", "modules", "mapping_version", "want_snapshot")}
             | {
+                "source_kind": kind,
+                "network": network,
                 "stream_url": url,
                 "zones": [
                     {"table_id": z["table_id"], "label": z["label"], "polygon": z["polygon"]} for z in zones if z["camera_id"] == c["id"]
@@ -432,7 +460,7 @@ async def heartbeat(body: HeartbeatIn, w: Worker = Depends(current_worker)):
                 await conn.execute(
                     text(
                         "update cameras c set health = :h, health_detail = :d, last_heartbeat_at = now(), last_frame_at = coalesce(:f, last_frame_at), "
-                        "fps = :fps, width = coalesce(:w, width), height = coalesce(:ht, height) from (select id, health, last_heartbeat_at "
+                        "fps = :fps, width = coalesce(:w, width), height = coalesce(:ht, height), stages = coalesce(cast(:st as jsonb), stages) from (select id, health, last_heartbeat_at "
                         "from cameras where id = :c and outlet_id = :o and archived_at is null for update) old where c.id = old.id "
                         "returning old.health, old.last_heartbeat_at"
                     ),
@@ -443,6 +471,7 @@ async def heartbeat(body: HeartbeatIn, w: Worker = Depends(current_worker)):
                         "fps": c.fps,
                         "w": c.width,
                         "ht": c.height,
+                        "st": c.stages.model_dump_json() if c.stages else None,
                         "c": c.id,
                         "o": w.outlet_id,
                     },

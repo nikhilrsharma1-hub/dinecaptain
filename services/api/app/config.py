@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     # same addresses as the edge (or to one of `edge_ips`, if set). Empty edge_hostname switches custom domains off.
     edge_hostname: str = ""
     edge_ips: list[str] = Field(default_factory=list)
+    # Cloud media server (MediaMTX). Empty switches the feature off.
+    # media_rtsp_internal: where the cloud worker reads relayed cameras, e.g. rtsp://dinecaptain-media:8554
+    # media_publish_url: where site connectors push, e.g. rtsps://media.example.com:8322 (needs an open port)
+    media_rtsp_internal: str = ""
+    media_publish_url: str = ""
 
     @model_validator(mode="after")
     def _real_secrets_outside_dev(self):

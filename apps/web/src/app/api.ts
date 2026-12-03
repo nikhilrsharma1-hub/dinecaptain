@@ -193,7 +193,8 @@ export type CameraStatus = "off" | "waiting" | "offline" | "ok" | "degraded" | "
 export type VisionModule = "occupancy" | "raised_hand";
 export type Polygon = [number, number][];
 export interface Camera {
-  id: string; name: string; section_id: string | null; source_kind: "rtsp" | "fixture"; network: "internet" | "onsite"; stream_label: string;
+  id: string; name: string; section_id: string | null; source_kind: "rtsp" | "fixture" | "connector"; network: "internet" | "onsite"; stream_label: string;
+  connector_id: string | null; relay_status: string; stages: { s0_frames: number; s1_runs: number; s1_p95_ms: number | null } | null;
   enabled: boolean; modules: VisionModule[]; status: CameraStatus; health_detail: string; last_heartbeat_at: string | null; last_frame_at: string | null;
   fps: number | null; width: number | null; height: number | null; has_snapshot: boolean; snapshot_at: string | null; snapshot_requested_at: string | null;
   mapping_version: number; mapping_checked_at: string | null;
@@ -203,8 +204,10 @@ export interface Camera {
 export interface CamerasData {
   cameras: Camera[]; tables: { id: string; label: string; section_id: string; seats: number }[]; sections: { id: string; name: string }[];
   workers: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean }[];
+  connectors: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean }[];
+  media: { live: boolean; publish_ready: boolean };
   recent: { id: string; kind: VisionModule; confidence: number; outcome: string; observed_at: string; state: string | null; table_label: string | null; camera: string }[];
-  can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; now: string;
+  can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; publish_ready?: boolean; now: string;
 }
 
 export interface DomainRecord { type: "CNAME" | "TXT" | "A"; name: string; host: string; value: string; purpose: string }

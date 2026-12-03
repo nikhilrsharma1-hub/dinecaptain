@@ -1,0 +1,39 @@
+# DineCaptain's cloud media server (MediaMTX 1.21). Receives camera streams from site connectors, lets the cloud
+# worker read them, and serves live view to managers as HLS through the web server at /media/.
+# Every publish and read is decided by the API (short-lived signed tokens); nothing is open.
+logLevel: info
+logDestinations: [stdout]
+
+authMethod: http
+# Overridden per install by MTX_AUTHHTTPADDRESS (compose sets it to the API's private name).
+authHTTPAddress: http://api:8000/api/internal/media-auth
+authHTTPExclude: []
+
+api: no
+metrics: no
+pprof: no
+playback: no
+rtmp: no
+srt: no
+webrtc: no
+
+# Inside the cloud: connectors publish here through the public port (when it is opened), the worker reads here.
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+# Live view for managers, proxied by the web server (same address, same HTTPS).
+hls: yes
+hlsAddress: :8888
+hlsVariant: mpegts
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsAllowOrigin: ""
+
+pathDefaults:
+  # Only start reading a stream into HLS when someone watches.
+  overridePublisher: yes
+
+paths:
+  # Camera streams are c/<camera id>; the token is checked against the exact path.
+  "~^c/[0-9a-f-]{36}$": {}

@@ -19,7 +19,8 @@ import httpx
 
 from . import __version__
 from .core import FrameHealth, Observation, Pipeline, Zone
-from .detectors import Detector
+from .detectors import Detector, LadderDetector
+from .s0 import ChangeWatcher, S0Settings
 from .sources import Frame, Source, SourceError
 
 log = logging.getLogger("dcvision")
@@ -64,7 +65,11 @@ class Camera:
         """Take new settings. A change to the table areas starts the table logic afresh."""
         version = cfg["mapping_version"]
         if getattr(self, "mapping_version", None) != version:
-            self.pipeline = Pipeline([Zone(z["table_id"], [tuple(p) for p in z["polygon"]]) for z in cfg["zones"]])
+            zones = [Zone(z["table_id"], [tuple(p) for p in z["polygon"]]) for z in cfg["zones"]]
+            self.pipeline = Pipeline(zones)
+            # S0 in front of the models; tables with people are looked at on every sampled frame (raised hands need it).
+            self.s0 = ChangeWatcher([(z.table_id, z.polygon) for z in zones], S0Settings(busy_every=0.0))
+            self.stage = {"s0_frames": 0, "s1_runs": 0, "s1_ms": deque(maxlen=200)}
         self.mapping_version, self.modules, self.want_snapshot = version, set(cfg["modules"]), cfg["want_snapshot"]
         self.signature = (cfg["stream_url"], cfg["source_kind"], cfg["network"])
 
@@ -110,6 +115,15 @@ class Camera:
         return {
             "id": self.id, "health": status, "detail": detail[:200], "fps": fps, "width": self.size[0], "height": self.size[1],
             "last_frame_at": datetime.fromtimestamp(last, UTC).isoformat() if last else None,
+            "stages": self.stage_report(),
+        }  # fmt: skip
+
+    def stage_report(self) -> dict:
+        """How the ladder is working on this camera: frames S0 looked at, how many went to the detector, its speed."""
+        ms = sorted(self.stage["s1_ms"])
+        return {
+            "s0_frames": self.stage["s0_frames"], "s1_runs": self.stage["s1_runs"],
+            "s1_p95_ms": round(ms[int(0.95 * (len(ms) - 1))], 1) if ms else None,
         }  # fmt: skip
 
     def close(self) -> None:
@@ -186,7 +200,22 @@ class Worker:
             if f is None:
                 continue
             worked = True
-            for ob in cam.pipeline.update(self.detector.detect(cam.url, f), f.t):
+            cam.stage["s0_frames"] += 1
+            occupied = {
+                t
+                for t, st in cam.pipeline.tables.items()
+                if st.state == "occupied" or any(tr.zone == t for tr in cam.pipeline.tracker.tracks)
+            }
+            if not cam.s0.decide(f.image, f.t, occupied).run:
+                continue  # S0: nothing at the tables changed and nobody is there; the model can rest
+            started = time.perf_counter()
+            if isinstance(self.detector, LadderDetector):
+                people = self.detector.detect(cam.url, f, zones=cam.pipeline.zones, want_hands="raised_hand" in cam.modules)
+            else:
+                people = self.detector.detect(cam.url, f)
+            cam.stage["s1_runs"] += 1
+            cam.stage["s1_ms"].append((time.perf_counter() - started) * 1000)
+            for ob in cam.pipeline.update(people, f.t):  # S2: the table rules
                 self.queue(cam, ob)
             if cam.want_snapshot:
                 data = jpeg_for_upload(f.image)
