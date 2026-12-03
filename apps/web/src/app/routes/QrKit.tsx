@@ -152,6 +152,23 @@ export function QrKitPage() {
                 <Button variant="secondary" icon={<Download size={15} aria-hidden />} onClick={downloads(kit.menu_url, "menu", ink).svg}>SVG</Button>
                 <a href={kit.menu_url} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-surface-2"><ExternalLink size={15} aria-hidden /> Open menu</a>
               </div>
+              <div className="grid gap-3 border-t pt-3">
+                {[["Takeaway link", "order", "Customers order ahead and collect at the counter (switch takeaway on under Customers)."],
+                  ["Rewards link", "rewards", "Guests join your rewards (switch rewards on under Customers)."]].map(([label, path, hint]) => {
+                  const url = kit.menu_url.replace(/\/menu$/, `/${path}`);
+                  return (
+                    <div key={path}>
+                      <p className="text-sm font-semibold">{label}</p>
+                      <CopyValue value={url} label={label.toLowerCase()} strong />
+                      <p className="text-xs text-ink-2">{hint}</p>
+                      <div className="mt-1.5 flex gap-2">
+                        <Button size="sm" variant="secondary" icon={<Download size={14} aria-hidden />} onClick={() => void downloads(url, path, ink).png()}>QR PNG</Button>
+                        <Button size="sm" variant="secondary" icon={<Download size={14} aria-hidden />} onClick={downloads(url, path, ink).svg}>QR SVG</Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
               <p className="text-xs text-ink-2"><Store size={13} className="mr-1 inline" aria-hidden />Codes are made on this device. Your logo and colour come from <Link className="underline" to="/app/settings?tab=branding">Branding</Link>.</p>
             </div>
           </div>

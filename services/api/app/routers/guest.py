@@ -92,6 +92,9 @@ async def state(conn, g: Guest) -> dict:
         ],
         "requests": [dict(x) for x in requests],
         "bill": await billing.bill_view(conn, g.session_id) | {"online": get_settings().online_payments},
+        "member_linked": (
+            await conn.execute(text("select customer_id is not null from dining_sessions where id = :s"), {"s": g.session_id})
+        ).scalar(),
         "now": datetime.now(UTC),
     }
 
@@ -188,3 +191,19 @@ async def pay(body: GuestPaymentIn, g: Guest = Depends(current_guest)):
 @router.get("/events")
 async def events(request: Request, g: Guest = Depends(current_guest)):
     return stream(request, g.tenant_id, g.session_id)
+
+
+@router.post("/member/link")
+async def link_member(request: Request, g: Guest = Depends(current_guest)):
+    """A signed-in member at this table asks to add this visit to their rewards. Only ever by their own tap."""
+    from . import members  # avoid an import cycle at module load
+
+    m = await members.member_from(request)
+    if m is None or m[0] != g.tenant_id:
+        raise ApiError(401, "not_member", "Join or sign in to rewards first.")
+    async with tx(g.tenant_id) as conn:
+        linked = await members.link_visit(conn, g.session_id, m[1])
+        owner = (await conn.execute(text("select customer_id from dining_sessions where id = :s"), {"s": g.session_id})).scalar()
+        if not linked and owner != m[1]:
+            raise ApiError(409, "already_linked", "This visit is already on someone else's rewards.")
+        return await state(conn, g) | {"linked": True}

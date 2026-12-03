@@ -161,6 +161,7 @@ export interface GuestState {
   orders: LiveOrder[];
   requests: { kind: TaskKind; status: "open" | "acked"; created_at: string }[];
   bill: Bill;
+  member_linked?: boolean;
   now: string;
 }
 export interface LiveTask {
@@ -181,7 +182,8 @@ export interface KdsItem {
   station_name: string | null; prep_minutes: number; started_at: string | null; ready_at: string | null;
 }
 export interface KdsTicket {
-  order_id: string; number: number; table_label: string; source: "guest" | "staff"; note: string; allergy_note: string; created_at: string;
+  order_id: string; number: number; table_label: string; takeaway: boolean; contact_name: string | null; pickup_at: string | null;
+  source: "guest" | "staff"; note: string; allergy_note: string; created_at: string;
   status: "new" | "preparing" | "ready"; prep_minutes: number; items: KdsItem[];
 }
 export interface Kds { stations: { id: string; name: string; open: number }[]; unassigned: number; open: number; tickets: KdsTicket[]; now: string }
@@ -231,3 +233,26 @@ export interface Ingredient { id: string; name: string; unit: StockUnit; on_hand
 export interface Supplier { id: string; name: string; phone: string; note: string }
 export interface StockMovement { id: string; ingredient_id: string; ingredient: string; unit: StockUnit; kind: "purchase" | "usage" | "return" | "wastage" | "count"; delta: number; balance_after: number; note: string; cost_paise: number | null; created_at: string; by_name: string; supplier: string | null }
 export interface InventoryData { can_manage: boolean; ingredients: Ingredient[]; recipes: Record<string, { ingredient_id: string; qty: number }[]>; dishes: { id: string; name: string; category: string; available: boolean; stock_out: boolean }[]; movements: StockMovement[]; suppliers: Supplier[] }
+
+// --- Growth: members and takeaway ---
+export interface GrowthSettings { members_enabled: boolean; join_offer: string; takeaway_enabled: boolean; takeaway_lead_minutes: number; name: string }
+export interface MemberConfig { enabled: boolean; restaurant: string; join_offer: string; consent_wording: string; methods: ("staff" | "whatsapp")[]; signed_in: boolean }
+export interface MemberVisit { id: string; kind: "dine_in" | "takeaway"; opened_at: string; paid_paise: number }
+export interface Member {
+  id: string; name: string; phone: string; birthday: string | null; anniversary: string | null; preferences: Record<string, string>;
+  visit_count: number; first_visit_at: string | null; last_visit_at: string | null; created_at: string; marketing: boolean; visits: MemberVisit[];
+}
+export interface CustomerRow { id: string; name: string; phone: string; visit_count: number; last_visit_at: string | null; created_at: string; birthday: string | null; marketing: boolean; spend_paise: number }
+export type Segment = "all" | "new" | "repeat" | "inactive" | "frequent" | "birthday" | "opted_in";
+export interface CustomersData { customers: CustomerRow[]; counts: Record<Segment, number>; can_export: boolean; settings: GrowthSettings }
+export interface CustomerDetail extends Member { consents: { granted: boolean; version: string; source: string; created_at: string }[] }
+export type PickupState = "placed" | "accepted" | "ready" | "collected" | "cancelled";
+export interface TakeawayOrder {
+  id: string; pickup_code: string; pickup_at: string; pickup_state: PickupState; contact_name: string; contact_phone?: string; opened_at: string;
+  accepted_at: string | null; ready_at: string | null; collected_at: string | null; cancel_reason: string | null; number: number | null;
+  items: { name: string; qty: number; unit_price_paise: number; modifiers: ChosenModifier[]; status: string }[];
+  bill: { id?: string | null; subtotal_paise: number; tax_paise: number; total_paise: number; paid_paise?: number; balance_paise?: number; status: string };
+  restaurant?: { name: string; primary_color: string };
+}
+export interface TakeawayQueue { orders: TakeawayOrder[]; enabled: boolean; lead_minutes: number; now: string }
+export interface TakeawayPage { enabled: boolean; restaurant: { name: string; primary_color: string }; lead_minutes: number; menu?: LiveMenu }

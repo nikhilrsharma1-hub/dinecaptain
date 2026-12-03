@@ -30,8 +30,8 @@ async def desk_payload(conn, p: Principal) -> dict:
         (
             await conn.execute(
                 text(
-                    "select s.id, s.opened_at, t.id table_id, t.label from dining_sessions s join dining_tables t on t.id = s.table_id "
-                    "where s.status = 'open' order by t.label"
+                    "select s.id, s.opened_at, t.id table_id, coalesce(t.label, 'Takeaway ' || s.pickup_code) label, s.kind from dining_sessions s "
+                    "left join dining_tables t on t.id = s.table_id where s.status = 'open' order by s.kind, t.label, s.opened_at"
                 )
             )
         )
@@ -110,8 +110,8 @@ async def receipt(bill_id: uuid.UUID, p: Principal = Depends(current_principal))
             (
                 await conn.execute(
                     text(
-                        "select b.session_id, t.label table_label, tn.name restaurant, o.name outlet, o.address, br.receipt_header "
-                        "from bills b join dining_tables t on t.id = b.table_id join tenants tn on tn.id = b.tenant_id "
+                        "select b.session_id, coalesce(t.label, 'Takeaway ' || ss.pickup_code) table_label, tn.name restaurant, o.name outlet, o.address, br.receipt_header "
+                        "from bills b left join dining_tables t on t.id = b.table_id join dining_sessions ss on ss.id = b.session_id join tenants tn on tn.id = b.tenant_id "
                         "join outlets o on o.id = b.outlet_id join branding br on br.tenant_id = b.tenant_id where b.id = :b and b.status <> 'void'"
                     ),
                     {"b": bill_id},

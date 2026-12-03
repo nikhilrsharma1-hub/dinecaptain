@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Armchair, BarChart3, BookOpen, Cctv, ChefHat, ChevronsUpDown, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, Smartphone, Sparkles, Sun, Users, Wallet, X } from "lucide-react";
+import { Armchair, BarChart3, BookOpen, Cctv, ChefHat, ChevronsUpDown, Contact, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, ShoppingBag, Smartphone, Sparkles, Sun, Users, Wallet, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Avatar, Logo } from "@/ui";
 import { ROLE_LABEL } from "../api";
@@ -8,11 +8,12 @@ import { useSession } from "../session";
 import { useTheme } from "../theme";
 import { Monogram } from "./Monogram";
 
-const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; managers?: boolean; leads?: boolean; desk?: boolean; floor?: boolean; kitchen?: boolean; stock?: boolean }[] = [
+const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; managers?: boolean; leads?: boolean; desk?: boolean; floor?: boolean; kitchen?: boolean; stock?: boolean; takeaway?: boolean }[] = [
   { to: "/app", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/app/operator", label: "E-Operator", icon: Sparkles, leads: true },
   { to: "/app/live", label: "Live floor", icon: Radio, leads: true },
   { to: "/app/billing", label: "Billing", icon: Wallet, desk: true },
+  { to: "/app/takeaway", label: "Takeaway", icon: ShoppingBag, takeaway: true },
   { to: "/staff", label: "Waiter app", icon: Smartphone, floor: true },
   { to: "/kds", label: "Kitchen display", icon: ChefHat, kitchen: true },
   { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
@@ -21,6 +22,7 @@ const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; mana
   { to: "/app/menu", label: "Menu", icon: BookOpen },
   { to: "/app/inventory", label: "Inventory", icon: ReceiptText, stock: true },
   { to: "/app/cameras", label: "Cameras", icon: Cctv, leads: true },
+  { to: "/app/customers", label: "Customers", icon: Contact, managers: true },
   { to: "/app/staff", label: "Staff", icon: Users, managers: true },
   { to: "/app/reports", label: "Reports", icon: BarChart3, managers: true },
   { to: "/app/settings", label: "Settings", icon: Settings },
@@ -36,7 +38,7 @@ export function AppLayout() {
 
   const nav = (
     <nav aria-label="Workspace" className="flex flex-col gap-0.5 p-3">
-      {MAIN.filter((n) => (!n.managers || isManager) && (!n.leads || isLead) && (!n.desk || isLead || role === "cashier") && (!n.floor || isLead || role === "waiter") && (!n.kitchen || isLead || role === "chef") && (!n.stock || isManager || role === "chef")).map(({ to, label, icon: Icon, end }) => (
+      {MAIN.filter((n) => (!n.managers || isManager) && (!n.leads || isLead) && (!n.desk || isLead || role === "cashier") && (!n.floor || isLead || role === "waiter") && (!n.kitchen || isLead || role === "chef") && (!n.stock || isManager || role === "chef") && (!n.takeaway || isLead || ["waiter", "cashier", "chef"].includes(role ?? ""))).map(({ to, label, icon: Icon, end }) => (
         <NavLink key={to} to={to} end={end}
           className={({ isActive }) => cn("group flex h-10 items-center gap-3 rounded-md px-3 text-[13.5px] font-semibold transition",
             isActive ? "bg-brand text-brand-ink" : "text-ink-2 hover:bg-surface-3 hover:text-ink")}>

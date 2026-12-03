@@ -27,6 +27,7 @@ from .routers import (
     guest,
     inventory,
     kds,
+    members,
     menu,
     operator,
     ops,
@@ -34,6 +35,7 @@ from .routers import (
     qrkit,
     shifts,
     staff,
+    takeaway,
     workspace,
 )
 
@@ -193,6 +195,8 @@ def create_app() -> FastAPI:
         domains.router,
         inventory.router,
         qrkit.router,
+        members.router,
+        takeaway.router,
         domains.internal,
     ):
         app.include_router(r)
