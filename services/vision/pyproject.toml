@@ -1,0 +1,29 @@
+[project]
+name = "dinecaptain-vision"
+version = "0.1.0"
+description = "DineCaptain vision worker: reads camera streams and reports structured observations to the API."
+requires-python = ">=3.13"
+dependencies = [
+    "httpx==0.28.1",
+    "numpy==2.2.6",
+    "opencv-python-headless==4.12.0.88",
+]
+
+[project.optional-dependencies]
+# Only needed for the experimental pose-model adapter. See README: a model file and its licence are yours to supply.
+onnx = ["onnxruntime==1.23.0"]
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "ruff==0.13.3"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101", "S311", "E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
