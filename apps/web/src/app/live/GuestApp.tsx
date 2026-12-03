@@ -8,6 +8,7 @@ import { clock } from "@/lib/time";
 import { Alert, Button, Spinner } from "@/ui";
 import { api, ApiError, type BillRewards, type GuestState, type LiveMenu, type LiveMenuItem, type MemberConfig, type TaskKind } from "../api";
 import { Dialog } from "../components/Dialog";
+import { FeedbackForm } from "../components/FeedbackForm";
 import { DietMark } from "../components/DietMark";
 import { Monogram } from "../components/Monogram";
 import { addLine, cartCount, cartTotal, findItem, ITEM_STATUS, ItemSheet, needsChoice, optionNames, setQty, Stepper, unitPrice, type CartLine } from "./order";
@@ -520,6 +521,7 @@ function BillTab({ state, accept }: { state: GuestState; accept: (s: GuestState)
           <p className="text-sm text-ink-2">Invoice {bill.invoice_number}</p>
         </div>
       )}
+      {paid && <div className="mt-4"><FeedbackForm path="/guest/feedback" /></div>}
       {bill.status === "issued" && <p className="mt-2 text-sm text-ink-2">Invoice {bill.invoice_number}</p>}
       <ul className="mt-4 space-y-2 text-md">
         {bill.lines.map((i, n) => <li key={n} className="flex justify-between gap-3"><span>{i.qty} × {i.name}</span><span className="tnum">{fmt(i.amount_paise)}</span></li>)}

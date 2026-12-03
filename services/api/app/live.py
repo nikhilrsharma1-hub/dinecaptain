@@ -123,7 +123,30 @@ async def close_session(conn, tid: uuid.UUID, session_id: uuid.UUID, user_id: uu
         {"u": user_id, "s": session_id},
     )
     await create_task(conn, tid, s.outlet_id, s.table_id, "clean", "system", note="Clear and reset the table")
+    if settled:
+        await _invite_feedback(conn, tid, session_id)
     await emit(conn, tid, "session", session_id)
+
+
+async def _invite_feedback(conn, tid: uuid.UUID, session_id: uuid.UUID) -> None:
+    """A member's paid visit ended: a neutral 'how was it?' on WhatsApp, if the owner switched it on and they agreed."""
+    from . import messaging
+
+    c = (
+        await conn.execute(
+            text(
+                "select c.id, c.name, c.phone from dining_sessions s join customers c on c.id = s.customer_id where s.id = :s and c.deleted_at is null"
+            ),
+            {"s": session_id},
+        )
+    ).first()
+    if c is None or not await messaging.automation_on(conn, "feedback"):
+        return
+    from .routers.growthops import base_url
+
+    name = (await conn.execute(text("select name from tenants"))).scalar_one()
+    await messaging.enqueue(conn, tid, phone=c.phone, customer_id=c.id, template_key="feedback", trigger="feedback", dedupe_key=f"feedback:{session_id}",
+                            vars={"name": c.name, "restaurant": name, "link": f"{await base_url(conn)}/rewards"})  # fmt: skip
 
 
 # ---------- menu and orders ----------

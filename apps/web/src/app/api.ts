@@ -286,3 +286,21 @@ export interface MemberRewards {
   history: { kind: string; points: number; reason: string; created_at: string }[];
 }
 export interface BillRewards { member: { name: string; points: number } | null; rewards: HeldReward[]; bill: Bill }
+
+// --- Growth: referrals, feedback, messaging, dashboard ---
+export interface Referral { enabled: boolean; code?: string; link?: string; joined?: number; qualified?: number }
+export interface FeedbackRow { id: string; food: number; service: number; comment: string; complaint: boolean; created_at: string; resolved_at: string | null; resolution: string | null; kind: string; label: string; customer: string | null }
+export interface FeedbackData { feedback: FeedbackRow[]; last_30: { food: number | null; service: number | null; n: number; open: number }; google_review_url: string | null }
+export interface MsgTemplate { key: string; provider_name: string; language: string; body: string; purpose: "transactional" | "marketing"; approved: boolean }
+export interface MsgDelivery { id: string; trigger: string; template_key: string; purpose: string; status: "queued" | "sent" | "delivered" | "read" | "failed" | "opted_out" | "skipped"; error: string | null; created_at: string; updated_at: string; customer: string; phone_end: string }
+export interface Campaign { id: string; name: string; segment: string; status: string; scheduled_at: string | null; sent_at: string | null; audience_count: number | null; template_key: string; sent: number; delivered: number }
+export interface MessagingData {
+  channel: { provider: "none" | "test" | "meta"; status: string; display_number: string | null; phone_number_id: string | null; last_error: string | null; connected_at: string | null; has_token: boolean; verify_token: string | null; webhook_url: string };
+  templates: MsgTemplate[]; automations: { trigger: string; enabled: boolean; offset_days: number }[]; deliveries: MsgDelivery[]; counts: Record<string, number>; campaigns: Campaign[]; queued: number;
+}
+export interface ReferralSettings { referral_enabled: boolean; referral_referrer_offer: string | null; referral_friend_offer: string | null; referral_min_order_paise: number; google_review_url: string | null }
+export interface GrowthSummary {
+  members: { total: number; new_30: number; repeat: number }; identified_visits_30: number; repeat_sales_paise_30: number;
+  rewards_30: { issued: number; redeemed: number }; referrals_30: { joined: number; qualified: number }; messages_30: Record<string, number>; opt_outs_30: number;
+  feedback_30: { food: number | null; service: number | null; open: number }; takeaway: { ready: number; orders_30: number }; since: string;
+}

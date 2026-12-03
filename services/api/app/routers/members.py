@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import text
 
-from .. import live, loyalty
+from .. import live, loyalty, messaging
 from ..audit import audit
 from ..config import get_settings
 from ..db import tx
@@ -134,13 +134,13 @@ async def join(body: MemberJoinIn, request: Request, response: Response, host: s
         cid = (
             await conn.execute(
                 text(
-                    "insert into customer_challenges (tenant_id, phone, method, code_hash, device_hash, pending, expires_at) "
-                    "values (:t, :p, 'staff', :c, :d, cast(:pending as jsonb), :e) returning id"
+                    "insert into customer_challenges (tenant_id, phone, method, code_hash, device_hash, pending, expires_at, referral_code) "
+                    "values (:t, :p, 'staff', :c, :d, cast(:pending as jsonb), :e, :ref) returning id"
                 ),
                 {
                     "t": tid, "p": body.phone, "c": token_hash(f"{body.phone}:{code}"), "d": token_hash(device),
                     "pending": json.dumps({"name": body.name, "birthday": body.birthday, "marketing": body.marketing}),
-                    "e": datetime.now(UTC) + timedelta(minutes=CHALLENGE_MINUTES),
+                    "e": datetime.now(UTC) + timedelta(minutes=CHALLENGE_MINUTES), "ref": (body.referral_code or "").upper() or None,
                 },
             )
         ).scalar_one()  # fmt: skip
@@ -190,7 +190,7 @@ async def confirm(body: MemberConfirmIn, p: Principal = Depends(current_principa
         c = (
             await conn.execute(
                 text(
-                    "select id, code_hash, attempts, pending from customer_challenges where phone = :p and verified_at is null "
+                    "select id, code_hash, attempts, pending, referral_code from customer_challenges where phone = :p and verified_at is null "
                     "and expires_at > now() order by created_at desc limit 1 for update"
                 ),
                 {"p": body.phone},
@@ -215,7 +215,25 @@ async def confirm(body: MemberConfirmIn, p: Principal = Depends(current_principa
                 )
             ).scalar_one()
             await audit(conn, tid, p.user_id, "customer.joined", str(customer), {"method": "staff"})
+            from . import growthops  # import cycle
+
+            await growthops.attribute(conn, tid, customer, c.referral_code)
             await loyalty.welcome(conn, tid, customer)  # live "new member" offers, e.g. a free starter next visit
+            if await messaging.automation_on(conn, "welcome"):
+                await messaging.enqueue(
+                    conn,
+                    tid,
+                    phone=body.phone,
+                    customer_id=customer,
+                    template_key="welcome",
+                    trigger="welcome",
+                    dedupe_key=f"welcome:{customer}",
+                    vars={
+                        "name": pending.get("name") or "there",
+                        "restaurant": (await growth_settings(conn))["name"],
+                        "link": await growthops.base_url(conn) + "/rewards",
+                    },
+                )
         await record_consent(conn, tid, customer, bool(pending.get("marketing")), "guest_app")
         await conn.execute(
             text("update customer_challenges set verified_at = now(), verified_by = :u where id = :i"), {"i": c.id, "u": p.user_id}

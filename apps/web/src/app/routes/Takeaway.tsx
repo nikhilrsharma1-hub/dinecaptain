@@ -7,6 +7,7 @@ import { clock } from "@/lib/time";
 import { Alert, Button, Field, Input, Select, Spinner } from "@/ui";
 import { api, ApiError, type PickupState, type TakeawayOrder, type TakeawayPage as TakeawayData } from "../api";
 import { Dialog } from "../components/Dialog";
+import { FeedbackForm } from "../components/FeedbackForm";
 import { DietMark } from "../components/DietMark";
 import { Monogram } from "../components/Monogram";
 import { MenuTab, Notice, useBrand } from "../live/GuestApp";
@@ -192,6 +193,7 @@ export function PickupStatusPage() {
           <p className="mt-2 flex justify-between border-t pt-2 font-bold"><span>{o.bill.status === "paid" ? "Paid" : "To pay at the counter"}</span><span className="tnum">{fmt(o.bill.total_paise)}</span></p>
           {o.bill.status !== "paid" && <p className="text-xs text-ink-2">Includes tax. Pay by cash, card or UPI when you collect.</p>}
         </section>
+        {o.pickup_state === "collected" && <div className="mt-6"><FeedbackForm path={`/public/takeaway/status/${encodeURIComponent(token)}/feedback`} title="How was your order?" /></div>}
         <p className="mt-6 text-center text-xs text-ink-2">Keep this page: it updates by itself.</p>
       </div>
     </main>

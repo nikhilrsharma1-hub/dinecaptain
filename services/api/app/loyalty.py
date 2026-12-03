@@ -350,6 +350,9 @@ async def on_paid(conn, tid: uuid.UUID, bill_id: uuid.UUID) -> None:
             )
     if s.customer_id is None:
         return
+    from .routers import growthops  # import cycle
+
+    await growthops.qualify(conn, tid, bill_id)
     p = await program(conn)
     if not p["enabled"] or p["modes"] not in ("both", s.kind):
         return
@@ -386,6 +389,9 @@ async def on_paid(conn, tid: uuid.UUID, bill_id: uuid.UUID) -> None:
 
 async def on_reopened(conn, tid: uuid.UUID, bill_id: uuid.UUID) -> None:
     """A refund reopened a paid bill: points it earned are reversed and its reward goes back to reserved."""
+    from .routers import growthops  # import cycle
+
+    await growthops.reverse(conn, tid, bill_id)
     b = (await conn.execute(text("select reward_id from bills where id = :b"), {"b": bill_id})).first()
     rows = (
         await conn.execute(
@@ -476,3 +482,45 @@ async def member_summary(conn, tid: uuid.UUID, customer_id: uuid.UUID) -> dict:
         "catalogue": [dict(c) for c in catalogue] if p["enabled"] else [],
         "history": [dict(h) for h in history],
     }
+
+
+async def issue(conn, tid: uuid.UUID, customer_id: uuid.UUID, offer_id: uuid.UUID, *, reason: str) -> uuid.UUID | None:
+    """Issue an offer's reward on the restaurant's behalf (referrals): audience and per-member limits don't apply,
+    the offer must be live and its total budget is respected. The reason is kept in the terms (used to withdraw it)."""
+    await conn.execute(text("select pg_advisory_xact_lock(hashtext('offer:' || :o))"), {"o": str(offer_id)})
+    o = (await conn.execute(text(f"select {OFFER_COLS} from offers where id = :o"), {"o": offer_id})).mappings().first()  # noqa: S608
+    if o is None or not offer_live(dict(o), datetime.now(UTC)):
+        return None
+    if o["total_limit"] is not None:
+        issued = (
+            await conn.execute(text("select count(*) from customer_rewards where offer_id = :o and status <> 'cancelled'"), {"o": offer_id})
+        ).scalar_one()
+        if issued >= o["total_limit"]:
+            return None
+    terms = {k: o[k] for k in TERM_KEYS} | {"reason": reason}
+    rid = (
+        await conn.execute(
+            text(
+                "insert into customer_rewards (tenant_id, customer_id, source, offer_id, offer_version, title, terms, valid_until) "
+                "values (:t, :c, 'offer', :o, :v, :title, cast(:terms as jsonb), now() + make_interval(days => :d)) returning id"
+            ),
+            {
+                "t": tid,
+                "c": customer_id,
+                "o": offer_id,
+                "v": o["version"],
+                "title": o["title"],
+                "terms": _json(terms),
+                "d": o["valid_days"],
+            },
+        )
+    ).scalar_one()
+    if o["reward_type"] == "bonus_points":
+        await conn.execute(
+            text(
+                "insert into loyalty_transactions (tenant_id, customer_id, kind, points, reward_id, reason) values (:t, :c, 'bonus', :p, :r, :why)"
+            ),
+            {"t": tid, "c": customer_id, "p": o["bonus_points"], "r": rid, "why": o["title"][:200]},
+        )
+        await conn.execute(text("update customer_rewards set status = 'cancelled' where id = :r"), {"r": rid})
+    return rid

@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import text
 
-from .. import billing, live
+from .. import billing, live, messaging
 from ..audit import audit
 from ..db import tx
 from ..deps import Principal, client_ip, current_principal
@@ -28,6 +28,13 @@ router = APIRouter(prefix="/api/v1", tags=["takeaway"])
 DESK = (*live.FLOOR, "cashier")
 QUEUE_VIEW = (*DESK, "chef")
 STATES = ("placed", "accepted", "ready", "collected", "cancelled")
+
+
+async def _base(conn) -> str:
+    from .qrkit import site_url
+
+    host = (await conn.execute(text("select hostname from tenant_domains where kind = 'default' and status = 'active'"))).scalar()
+    return site_url(host) if host else ""
 
 
 async def _outlet(conn) -> uuid.UUID:
@@ -88,6 +95,10 @@ async def place(body: TakeawayOrderIn, request: Request, host: str = Query(max_l
         await live.place_order(conn, tid, outlet, sid, None, "guest", None, body)
         if member and member[0] == tid:
             await members.link_visit(conn, sid, member[1])
+        if await messaging.automation_on(conn, "pickup_ready"):
+            await messaging.enqueue(conn, tid, phone=body.phone, customer_id=member[1] if member and member[0] == tid else None, template_key="order_received",
+                                    trigger="order_received", dedupe_key=f"received:{sid}",
+                                    vars={"name": body.name, "restaurant": g["name"], "code": code, "time": pickup.isoformat(), "link": f"{await _base(conn)}/pickup/{token}"})  # fmt: skip
         await emit(conn, tid, "takeaway", sid)
     return {"status_path": f"/pickup/{token}", "pickup_code": code, "pickup_at": pickup}
 
@@ -280,11 +291,17 @@ async def kitchen_finished(conn, tid: uuid.UUID, session_id: uuid.UUID) -> None:
         )
     ).scalar_one()
     if left == 0:
-        await conn.execute(
-            text(
-                "update dining_sessions set pickup_state = 'ready', ready_at = now(), accepted_at = coalesce(accepted_at, now()) "
-                "where id = :s and pickup_state in ('placed', 'accepted')"
-            ),
-            {"s": session_id},
-        )
+        r = (
+            await conn.execute(
+                text(
+                    "update dining_sessions set pickup_state = 'ready', ready_at = now(), accepted_at = coalesce(accepted_at, now()) "
+                    "where id = :s and pickup_state in ('placed', 'accepted') returning contact_name, contact_phone, pickup_code, customer_id"
+                ),
+                {"s": session_id},
+            )
+        ).first()
+        if r and await messaging.automation_on(conn, "pickup_ready"):
+            name = (await conn.execute(text("select name from tenants"))).scalar_one()
+            await messaging.enqueue(conn, tid, phone=r.contact_phone, customer_id=r.customer_id, template_key="pickup_ready", trigger="pickup_ready",
+                                    dedupe_key=f"ready:{session_id}", vars={"name": r.contact_name, "restaurant": name, "code": r.pickup_code, "link": await _base(conn)})  # fmt: skip
         await emit(conn, tid, "takeaway", session_id)
