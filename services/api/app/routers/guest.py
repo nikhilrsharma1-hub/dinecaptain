@@ -106,7 +106,19 @@ async def start(body: GuestSessionIn, request: Request, response: Response):
         raise ApiError(404, "unknown_table", "This QR code isn't active any more. Please ask a member of staff.")
     have = await _lookup(request.cookies.get(GUEST_COOKIE))
     async with tx(t.tenant_id) as conn:
-        session_id, _ = await live.open_session(conn, t.tenant_id, t.outlet_id, t.table_id)
+        access = (await conn.execute(text("select table_access from tenants"))).scalar_one()
+        if access == "staff_opens":
+            # A code alone can't start a visit: staff open the table first (so a photographed code is useless
+            # from outside). Phones join the visit that staff opened.
+            session_id = (
+                await conn.execute(text("select id from dining_sessions where table_id = :tb and status = 'open'"), {"tb": t.table_id})
+            ).scalar()
+            if session_id is None:
+                raise ApiError(
+                    409, "table_not_open", "Your table isn't open yet. Please ask a member of staff to open it, then scan again."
+                )
+        else:
+            session_id, _ = await live.open_session(conn, t.tenant_id, t.outlet_id, t.table_id)
         if have is None or have.session_id != session_id:
             s = get_settings()
             response.set_cookie(

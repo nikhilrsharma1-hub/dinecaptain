@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { BellRing, BookOpen, Check, ChefHat, CircleCheck, ClipboardList, Droplets, Hand, MessageSquare, Plus, QrCode, Receipt, Search, WifiOff } from "lucide-react";
+import { BellRing, BookOpen, Check, ChefHat, CircleCheck, ClipboardList, DoorClosed, Droplets, Hand, MessageSquare, Plus, QrCode, Receipt, Search, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmt, splitEqual } from "@/lib/money";
 import { deriveBrand } from "@/lib/theme";
@@ -14,11 +14,11 @@ import { addLine, cartCount, cartTotal, findItem, ITEM_STATUS, ItemSheet, needsC
 import { newKey, useLive } from "./useLive";
 
 type Tab = "menu" | "orders" | "service" | "bill";
-type Phase = "starting" | "ready" | "ended" | "unknown" | "offline";
+type Phase = "starting" | "ready" | "ended" | "unknown" | "offline" | "closed";
 const REQUEST_LABEL: Partial<Record<TaskKind, string>> = { call_waiter: "Waiter", water: "Water", bill: "Bill", other: "Your request" };
 
 /** Guests always see the restaurant's own colour and a light theme, whatever the staff device is set to. */
-function useBrand(hex: string | undefined) {
+export function useBrand(hex: string | undefined) {
   useEffect(() => {
     const root = document.documentElement;
     const before = root.dataset.theme;
@@ -60,12 +60,21 @@ export function GuestApp() {
       setPhase("ready");
       void loadMenu();
     } catch (e) {
-      setPhase(e instanceof ApiError && e.status === 404 ? "unknown" : "offline");
+      setPhase(e instanceof ApiError && e.status === 404 ? "unknown" : e instanceof ApiError && e.code === "table_not_open" ? "closed" : "offline");
     }
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void start(); }, [token]);
   useEffect(() => { if (live.error?.code === "guest_session_ended") setPhase("ended"); }, [live.error]);
+  // Staff open tables on this restaurant: keep trying quietly so the menu appears as soon as they do.
+  useEffect(() => {
+    if (phase !== "closed") return;
+    const t = window.setInterval(() => {
+      void api<GuestState>("/guest/session", { body: { qr_token: token } }).then((s) => { accept(s); setPhase("ready"); void loadMenu(); }).catch(() => undefined);
+    }, 6000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, token]);
   useEffect(() => { try { sessionStorage.setItem(`dc-cart-${token}`, JSON.stringify(cart)); } catch { /* private mode */ } }, [cart, token]);
   // Drop basket lines for dishes that left the menu while the guest was choosing.
   useEffect(() => { if (menu) setCart((c) => (c.every((l) => findItem(menu, l.item_id)) ? c : c.filter((l) => findItem(menu, l.item_id)))); }, [menu]);
@@ -75,6 +84,7 @@ export function GuestApp() {
   useEffect(() => { if (state) document.title = `${state.restaurant.name} · Table ${state.table.label}`; }, [state]);
 
   if (phase === "unknown") return <Notice icon={<QrCode size={30} aria-hidden />} title="This QR code isn't active" body="It may have been replaced. Please ask a member of staff for help." />;
+  if (phase === "closed") return <Notice icon={<DoorClosed size={30} aria-hidden />} title="Your table isn't open yet" body="Please ask a member of staff to open your table. The menu will appear here as soon as they do." action={<Button size="lg" variant="secondary" onClick={() => void start()}>Check again</Button>} />;
   if (phase === "offline") return <Notice icon={<WifiOff size={30} aria-hidden />} title="Can't connect right now" body="Check your connection and try again." action={<Button size="lg" onClick={() => void start()}>Try again</Button>} />;
   if (phase === "ended") return <Notice icon={<CircleCheck size={30} aria-hidden />} title="Thank you for visiting" body="This table's visit has ended. If you've just sat down, start a new one." action={<Button size="lg" onClick={() => void start()}>Start a new visit</Button>} />;
   if (!state) return <div className="grid min-h-dvh place-items-center text-brand" role="status" aria-label="Loading"><Spinner size={28} /></div>;
@@ -130,7 +140,7 @@ export function GuestApp() {
   );
 }
 
-function Notice({ icon, title, body, action }: { icon: React.ReactNode; title: string; body: string; action?: React.ReactNode }) {
+export function Notice({ icon, title, body, action }: { icon: React.ReactNode; title: string; body: string; action?: React.ReactNode }) {
   return (
     <main className="grid min-h-dvh place-items-center bg-surface p-6 text-center">
       <div className="max-w-xs">
@@ -143,7 +153,8 @@ function Notice({ icon, title, body, action }: { icon: React.ReactNode; title: s
   );
 }
 
-function MenuTab({ menu, error, cart, setCart, retry }: { menu: LiveMenu | null; error: string | null; cart: CartLine[]; setCart: React.Dispatch<React.SetStateAction<CartLine[]>>; retry: () => void }) {
+/** The menu. `browseOnly` (the restaurant's door code) shows dishes and prices without ordering. */
+export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false }: { menu: LiveMenu | null; error: string | null; cart: CartLine[]; setCart: React.Dispatch<React.SetStateAction<CartLine[]>>; retry: () => void; browseOnly?: boolean }) {
   const [query, setQuery] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
   const [open, setOpen] = useState<LiveMenuItem | null>(null);
@@ -170,8 +181,13 @@ function MenuTab({ menu, error, cart, setCart, retry }: { menu: LiveMenu | null;
     <div>
       <div className="px-5">
         <div className="rounded-2xl bg-brand-soft p-4">
-          <h1 className="font-display text-xl font-bold leading-tight text-brand-strong">Welcome. Order from your table.</h1>
-          <p className="mt-1 text-sm text-ink-2">Your order goes straight to the kitchen. Tap Service if you need anything.</p>
+          {browseOnly ? (<>
+            <h1 className="font-display text-xl font-bold leading-tight text-brand-strong">Our menu</h1>
+            <p className="mt-1 text-sm text-ink-2">To order, scan the code on your table.</p>
+          </>) : (<>
+            <h1 className="font-display text-xl font-bold leading-tight text-brand-strong">Welcome. Order from your table.</h1>
+            <p className="mt-1 text-sm text-ink-2">Your order goes straight to the kitchen. Tap Service if you need anything.</p>
+          </>)}
         </div>
         <div className="mt-4 flex gap-2">
           <label className="relative flex-1">
@@ -204,18 +220,18 @@ function MenuTab({ menu, error, cart, setCart, retry }: { menu: LiveMenu | null;
               const n = qtyOf(it.id);
               return (
                 <li key={it.id} className="flex items-start gap-3 py-4">
-                  <button onClick={() => it.available && setOpen(it)} disabled={!it.available} className="min-w-0 flex-1 text-left" aria-label={`${it.name}, ${fmt(it.price_paise)}${it.available ? ", details" : ", sold out"}`}>
+                  <button onClick={() => it.available && !browseOnly && setOpen(it)} disabled={!it.available || browseOnly} className="min-w-0 flex-1 text-left disabled:cursor-default" aria-label={`${it.name}, ${fmt(it.price_paise)}${it.available ? (browseOnly ? "" : ", details") : ", sold out"}`}>
                     <span className="flex items-center gap-2"><DietMark diet={it.diet} />{!it.available && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-xs font-bold text-ink-2">Sold out</span>}</span>
                     <span className={cn("mt-1 block text-md font-semibold leading-snug", !it.available && "text-ink-2 line-through")}>{it.name}</span>
                     <span className="tnum mt-0.5 block text-md font-medium">{fmt(it.price_paise)}</span>
                     {it.description && <span className="mt-1 line-clamp-2 block text-sm text-ink-2">{it.description}</span>}
                     {it.allergens.length > 0 && <span className="mt-1 block text-xs text-ink-2">Contains: {it.allergens.join(", ")}</span>}
                   </button>
-                  <div className="shrink-0 pt-1">
+                  {!browseOnly && <div className="shrink-0 pt-1">
                     {!it.available ? null : n > 0 ? <Stepper solid qty={n} onChange={(x) => step(it, x)} label={it.name} />
                       : <button onClick={() => add(it)} aria-label={`Add ${it.name}`} className="flex h-10 items-center gap-1 rounded-lg border border-brand/40 bg-surface px-4 text-sm font-extrabold text-brand shadow-card">ADD<Plus size={14} strokeWidth={3} aria-hidden /></button>}
                     {it.available && needsChoice(it) && <p className="mt-1 text-center text-2xs text-ink-2">Customisable</p>}
-                  </div>
+                  </div>}
                 </li>
               );
             })}

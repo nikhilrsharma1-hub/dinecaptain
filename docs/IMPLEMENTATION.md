@@ -156,3 +156,23 @@ Known limits:
 - One stock room per restaurant. Per-outlet stock comes with multi-outlet.
 
 Still to come in this phase, each needing something from outside: more camera modules (staff entry and exit, kitchen pass, hygiene) need real camera footage to validate; POS and delivery-partner adapters need vendor accounts; multi-outlet is self-contained and can be built next.
+
+## Restaurant addresses and QR kit (done)
+
+- [x] Migration 0008: renamable included address (old names stay live as `former` and are never reused), custom-domain mode (`cname` / `apex`), shared DNS-steps token, stored DNS diagnosis, and `tenants.table_access`.
+- [x] Included address: the owner can change `<name>.<base domain>` in Settings. The old address keeps its certificate and the web app sends visitors on to the new one (`/public/host`), so printed codes never break. Reserved names (app, edge, staging, www, ...) are refused; at most 5 renames are kept.
+- [x] Own domains: a subdomain by CNAME or a bare domain by A record (when the server's IPv4 is configured). Records show the short name DNS panels want (`order`, `_dc-verify.order`, `@`) and the full name. Steps for GoDaddy, Hostinger, Cloudflare, BigRock and Namecheap. The check explains the usual mistakes in plain words: domain typed twice in the TXT name, Cloudflare proxy on, CNAME to the wrong target, A record instead of CNAME, a parking page's address left behind. Pending domains are re-checked in the background about once a minute for a week.
+- [x] "Send to your web person": a link (WhatsApp or copy) that shows only the records and a check button, no account. It dies when the domain is removed.
+- [x] QR kit at `/app/qr`: branded table cards (restaurant name and colour, "Scan to order", table name), print views for 4 cards per A4 or folded tent cards (`/app/qr/print`, "Save as PDF" for a print shop), PNG and SVG per code, and "Replace" to retire one table's code. Codes always carry the included address. Codes are drawn in the browser (`qrcode-generator`, MIT); nothing is sent anywhere.
+- [x] Restaurant code: one code for the door, counter or social media, opening `/menu`, a browse-only menu for that address. Ordering still needs a table's code.
+- [x] Table access (owner's choice at `/app/qr`): "Staff open the table first" means a scanned code joins only a visit staff opened (a photographed code can't start one from outside); the guest's phone waits and opens the menu by itself when staff do. "Guests start by scanning" is the earlier behaviour and stays the default.
+- [x] Setup step 10 ("QR codes and links") is live once tables exist.
+- [x] Tests: 10 API tests (rename and redirect, reserved names and limits, bare domain, diagnosis hints, shared steps, background re-check, table access, QR kit, public menu), QR unit tests, and two browser flows (kit, staff-opened table, replace code, browse-only menu, print views; rename with redirect, guided DNS steps, shared link), with axe checks.
+
+Known limits:
+
+- In "staff open the table" mode, someone holding a photo of the code can still join a visit while that table is open. Replacing the code (one click) stops that copy.
+- No email when a domain goes live by itself; the owner sees it in Settings.
+- The public-suffix list for short DNS names covers the common multi-part suffixes (co.in, co.uk, ...), not every one; the full name is always shown too.
+- Logos aren't stored yet, so cards use the restaurant's monogram and colour.
+

@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import {
-  Armchair, BarChart3, BookOpen, ChefHat, ChevronsUpDown, Cctv, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, Radio, ReceiptText,
-  Settings, Smartphone, Sparkles, Sun, Users, Wallet, X,
-} from "lucide-react";
+import { Armchair, BarChart3, BookOpen, Cctv, ChefHat, ChevronsUpDown, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, Smartphone, Sparkles, Sun, Users, Wallet, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Avatar, Logo } from "@/ui";
 import { ROLE_LABEL } from "../api";
@@ -20,6 +17,7 @@ const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; mana
   { to: "/kds", label: "Kitchen display", icon: ChefHat, kitchen: true },
   { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
   { to: "/app/floor", label: "Floor plan", icon: Armchair, managers: true },
+  { to: "/app/qr", label: "QR codes", icon: QrCode, managers: true },
   { to: "/app/menu", label: "Menu", icon: BookOpen },
   { to: "/app/inventory", label: "Inventory", icon: ReceiptText, stock: true },
   { to: "/app/cameras", label: "Cameras", icon: Cctv, leads: true },

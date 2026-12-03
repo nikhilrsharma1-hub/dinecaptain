@@ -16,12 +16,13 @@ from ..tenancy import ONBOARDING_STEPS
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
 
 # Steps that have a working screen in this release; the rest open in later phases.
-LIVE_STEPS = {"profile", "brand", "floors", "cameras", "mapping", "staff", "menu", "kitchen"}
+LIVE_STEPS = {"profile", "brand", "floors", "cameras", "mapping", "staff", "menu", "kitchen", "applications"}
 # A step can only be marked done once the thing it sets up really exists.
 READY = {
     "floors": ("select 1 from dining_tables where archived_at is null limit 1", "Add at least one table first."),
     "menu": ("select 1 from menu_versions limit 1", "Publish your menu first."),
     "kitchen": ("select 1 from stations where archived_at is null limit 1", "Add at least one kitchen station first."),
+    "applications": ("select 1 from dining_tables where archived_at is null limit 1", "Add tables first, so there are codes to print."),
 }
 
 
@@ -49,7 +50,11 @@ async def tenant_for_host(request: Request, host: str = Query(max_length=253)):
 async def get_tenant(p: Principal = Depends(current_principal)):
     tid = p.require_tenant()
     async with tx(tid, p.user_id) as conn:
-        t = (await conn.execute(text("select id, name, slug, restaurant_type, status, created_at from tenants"))).mappings().one()
+        t = (
+            (await conn.execute(text("select id, name, slug, restaurant_type, status, table_access, created_at from tenants")))
+            .mappings()
+            .one()
+        )
         b = (
             (await conn.execute(text("select primary_color, display_font, receipt_header, show_endorsement from branding")))
             .mappings()

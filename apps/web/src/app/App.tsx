@@ -17,6 +17,8 @@ import { WaiterApp } from "./live/WaiterApp";
 import { ConfirmHost } from "./components/Confirm";
 import { Toasts } from "./components/Toasts";
 import { Choose } from "./routes/Choose";
+import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
+import { QrKitPage, QrPrintPage } from "./routes/QrKit";
 import { Floor } from "./routes/Floor";
 import { Join } from "./routes/Join";
 import { Login } from "./routes/Login";
@@ -27,6 +29,7 @@ import { Settings } from "./routes/Settings";
 import { SetupBrand, SetupIndex, SetupProfile } from "./routes/Setup";
 import { Signup } from "./routes/Signup";
 import { Staff } from "./routes/Staff";
+import { api } from "./api";
 import { homeFor, useSession } from "./session";
 import { useApplyTheme } from "./theme";
 
@@ -44,6 +47,7 @@ function Root() {
   useApplyTheme();
   const { status, load } = useSession();
   useEffect(() => { void load(); }, [load]);
+  useCanonicalHost();
   return (
     <>
       {status === "loading" ? <Splash /> : <Outlet />}
@@ -51,6 +55,23 @@ function Root() {
       <Toasts />
     </>
   );
+}
+
+/** A renamed restaurant address keeps working: send visitors (and old printed QR codes) on to the current one. */
+function useCanonicalHost() {
+  useEffect(() => {
+    const host = window.location.hostname;
+    let known: string | null = null;
+    try { known = sessionStorage.getItem(`dc-canonical-${host}`); } catch { /* private mode */ }
+    if (known === "") return;
+    void api<{ canonical: string | null }>(`/public/host?host=${encodeURIComponent(host)}`).then(({ canonical }) => {
+      try { sessionStorage.setItem(`dc-canonical-${host}`, canonical ?? ""); } catch { /* private mode */ }
+      if (canonical && canonical !== host) {
+        const { protocol, port, pathname, search, hash } = window.location;
+        window.location.replace(`${protocol}//${canonical}${port ? `:${port}` : ""}${pathname}${search}${hash}`);
+      }
+    }).catch(() => undefined);
+  }, []);
 }
 
 const LEADS = ["owner", "manager", "captain"];
@@ -122,6 +143,7 @@ const router = createBrowserRouter([
             { path: "setup/brand", element: <SetupBrand /> },
             { path: "staff", element: <Staff /> },
             { path: "floor", element: <Floor /> },
+            { path: "qr", element: <QrKitPage /> },
             { path: "reports", element: <Reports /> },
           ] },
           { path: "menu", element: <Menu /> },
@@ -135,6 +157,9 @@ const router = createBrowserRouter([
       },
       { path: "staff", element: <RequireWorkspace only="floor"><WaiterApp /></RequireWorkspace> },
       { path: "kds", element: <RequireWorkspace only="kitchen"><Kitchen /></RequireWorkspace> },
+      { path: "app/qr/print", element: <RequireWorkspace managers><QrPrintPage /></RequireWorkspace> },
+      { path: "menu", element: <MenuPage /> },
+      { path: "dns-steps/:token", element: <DnsStepsPage /> },
       { path: "receipt/:billId", element: <RequireWorkspace only="floor"><Receipt /></RequireWorkspace> },
       { path: "t/:token", element: <GuestApp /> },
       { path: "pay/sandbox/:ref", element: <SandboxPay /> },
