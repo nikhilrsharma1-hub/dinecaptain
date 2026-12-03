@@ -305,7 +305,7 @@ async def test_operator_reports_only_what_was_recorded(client, new_client):
         and "nobody has taken it yet" in b["lines"][0]["text"]
     )
     texts = " ".join(x["text"] for x in b["lines"])
-    assert "1 of 2 tables occupied." in texts and "working on 3 dishes across 1 order" in texts and "Cameras aren't connected yet" in texts
+    assert "1 of 2 tables occupied." in texts and "working on 3 dishes across 1 order" in texts and "No cameras are connected" in texts
 
     task = (await waiter.get("/api/v1/ops/board")).json()["tasks"][0]["id"]
     await waiter.post(f"/api/v1/ops/tasks/{task}/ack")

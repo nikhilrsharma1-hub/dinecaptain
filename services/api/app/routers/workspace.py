@@ -15,7 +15,7 @@ from ..tenancy import ONBOARDING_STEPS
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
 
 # Steps that have a working screen in this release; the rest open in later phases.
-LIVE_STEPS = {"profile", "brand", "floors", "staff", "menu", "kitchen"}
+LIVE_STEPS = {"profile", "brand", "floors", "cameras", "mapping", "staff", "menu", "kitchen"}
 # A step can only be marked done once the thing it sets up really exists.
 READY = {
     "floors": ("select 1 from dining_tables where archived_at is null limit 1", "Add at least one table first."),

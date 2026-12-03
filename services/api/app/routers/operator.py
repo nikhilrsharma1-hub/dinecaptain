@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 
-from .. import billing, live
+from .. import billing, live, vision
 from ..db import tx
 from ..deps import Principal, current_principal
 from ..schemas import AskIn
@@ -17,7 +17,15 @@ from .floor import current_outlet
 
 router = APIRouter(prefix="/api/v1/operator", tags=["operator"])
 
-KIND = {"call_waiter": "a waiter", "water": "water", "bill": "the bill", "serve": "food to be served", "clean": "a reset", "other": "help"}
+KIND = {
+    "call_waiter": "a waiter",
+    "water": "water",
+    "bill": "the bill",
+    "serve": "food to be served",
+    "clean": "a reset",
+    "other": "help",
+    "greet": "a greeting",
+}
 
 HOW = {"cash": "in cash", "upi": "by UPI", "card": "by card", "online": "online"}
 METHOD = {"cash": "cash", "upi": "UPI", "card": "card", "online": "online"}
@@ -50,7 +58,7 @@ async def facts(conn) -> dict:
         (
             await conn.execute(
                 text(
-                    "select t.kind, t.status, t.escalation_level, extract(epoch from now() - t.created_at) age, dt.label, coalesce(pr.full_name, '') who "
+                    "select t.kind, t.source, t.status, t.escalation_level, extract(epoch from now() - t.created_at) age, dt.label, coalesce(pr.full_name, '') who "
                     "from tasks t join dining_tables dt on dt.id = t.table_id left join profiles pr on pr.user_id = coalesce(t.acked_by, t.primary_user) "
                     "where t.status in ('open', 'acked') order by t.created_at"
                 )
@@ -93,9 +101,40 @@ async def facts(conn) -> dict:
         )
     ).scalar_one()
     orders = (await conn.execute(text("select count(*)::int from orders where created_at >= :a"), {"a": day})).scalar_one()
+    now = datetime.now(UTC)
+    cams = (
+        (
+            await conn.execute(
+                text(
+                    "select c.name, c.enabled, c.health, c.last_heartbeat_at, c.mapping_checked_at, "
+                    "coalesce((select array_agg(t.label order by t.label) from camera_zones z join dining_tables t on t.id = z.table_id "
+                    "where z.camera_id = c.id), '{}') tables from cameras c where c.archived_at is null order by c.created_at"
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    cameras = [dict(c) | {"status": vision.camera_status(c, now)} for c in cams]
+    seen = await vision.table_views(conn)
+    paid = set(
+        (
+            await conn.execute(
+                text(
+                    "select s.table_id from dining_sessions s join bills b on b.session_id = s.id where s.status = 'open' and b.status = 'paid'"
+                )
+            )
+        ).scalars()
+    )
+    labels = dict((await conn.execute(text("select id, label from dining_tables where archived_at is null"))).all())
+    empty = [
+        {"label": labels[t], "age": (now - v["since"]).total_seconds()}
+        for t, v in seen.items()
+        if t in paid and t in labels and v["state"] == "vacant" and now - v["since"] >= vision.LOOKS_EMPTY_AFTER
+    ]
     return {
         "tables": tables, "tasks": [dict(t) for t in tasks], "tickets": [dict(t) for t in tickets], "sales": sales, "unpaid": unpaid,
-        "sold_out": list(sold_out), "orders": orders,
+        "sold_out": list(sold_out), "orders": orders, "cameras": cameras, "looks_empty": sorted(empty, key=lambda e: e["label"]),
     }  # fmt: skip
 
 
@@ -109,14 +148,22 @@ def waiting_lines(f: dict) -> list[dict]:
         if t["kind"] == "clean":
             continue
         who = t["who"] or "the floor team"
+        if t["source"] == "camera":
+            asked = (
+                f"The camera sees guests at table {t['label']} and nobody has opened the table yet"
+                if t["kind"] == "greet"
+                else f"The camera saw what looks like a raised hand at table {t['label']} {_mins(t['age'])} ago"
+            )
+        else:
+            asked = f"Table {t['label']} asked for {KIND[t['kind']]} {_mins(t['age'])} ago"
         if t["status"] == "open":
             level = "critical" if t["escalation_level"] >= 2 else "attention"
             stage = ["sent to " + who, "reminder sent to " + who, "passed to the backup", "passed to the captain"][t["escalation_level"]]
             out.append(
                 line(
                     level,
-                    f"Table {t['label']} asked for {KIND[t['kind']]} {_mins(t['age'])} ago. Task {stage}; nobody has taken it yet.",
-                    "Floor tasks",
+                    f"{asked}. Task {stage}; nobody has taken it yet.",
+                    "Camera" if t["source"] == "camera" else "Floor tasks",
                     "/app/live",
                 )
             )
@@ -124,8 +171,8 @@ def waiting_lines(f: dict) -> list[dict]:
             out.append(
                 line(
                     "normal",
-                    f"Table {t['label']} asked for {KIND[t['kind']]}. {who} took it and hasn't marked it done yet.",
-                    "Floor tasks",
+                    f"{asked}. {who} took it and hasn't marked it done yet.",
+                    "Camera" if t["source"] == "camera" else "Floor tasks",
                     "/app/live",
                 )
             )
@@ -173,6 +220,70 @@ def money_lines(f: dict) -> list[dict]:
     return out
 
 
+def camera_lines(f: dict) -> list[dict]:
+    cams = f["cameras"]
+    if not cams:
+        return [
+            line(
+                "normal",
+                "No cameras are connected, so nothing here comes from video. Everything above is from what guests and staff did in the app.",
+                "System",
+                "/app/cameras",
+            )
+        ]
+    out = []
+    for c in cams:
+        tables = ", ".join(c["tables"][:6]) + (" and more" if len(c["tables"]) > 6 else "")
+        cover = f" Its tables ({tables}) show as unknown, not empty." if c["tables"] else ""
+        if c["status"] == "offline":
+            out.append(
+                line(
+                    "attention",
+                    f"Camera {c['name']} stopped reporting {_mins((datetime.now(UTC) - c['last_heartbeat_at']).total_seconds())} ago.{cover} "
+                    "QR and waiter calls still work.",
+                    "Camera health",
+                    "/app/cameras",
+                )
+            )
+        elif c["status"] in ("frozen", "dark", "unreachable"):
+            what = {
+                "frozen": "is showing a frozen picture",
+                "dark": "is showing a black picture",
+                "unreachable": "can't be reached by the worker",
+            }
+            out.append(line("attention", f"Camera {c['name']} {what[c['status']]}.{cover}", "Camera health", "/app/cameras"))
+        elif c["status"] in ("ok", "degraded") and c["tables"] and c["mapping_checked_at"] is None:
+            out.append(
+                line(
+                    "normal",
+                    f"Camera {c['name']} is connected, but its table areas haven't been confirmed, so it isn't raising tasks yet.",
+                    "Camera setup",
+                    "/app/cameras",
+                )
+            )
+    for e in f["looks_empty"]:
+        out.append(
+            line(
+                "normal",
+                f"Table {e['label']} has paid and the camera has seen it empty for {_mins(e['age'])}. Close it once someone has checked.",
+                "Camera",
+                "/app/live",
+            )
+        )
+    live_cams = [c for c in cams if c["status"] in ("ok", "degraded") and c["mapping_checked_at"] is not None]
+    covered = sum(len(c["tables"]) for c in live_cams)
+    out.append(
+        line(
+            "normal",
+            f"{_n(len(live_cams), 'camera')} of {len(cams)} live, covering {covered} of {_n(f['tables'].total, 'table')}. "
+            "Camera readings are estimates; staff confirm what actually happened.",
+            "Camera health",
+            "/app/cameras",
+        )
+    )
+    return out
+
+
 def briefing_lines(f: dict) -> list[dict]:
     t = f["tables"]
     out = waiting_lines(f) + kitchen_lines(f)
@@ -190,13 +301,7 @@ def briefing_lines(f: dict) -> list[dict]:
                 "/app/menu",
             )
         )
-    out.append(
-        line(
-            "normal",
-            "Cameras aren't connected yet, so nothing here comes from video. Everything above is from what guests and staff did in the app.",
-            "System",
-        )
-    )
+    out += camera_lines(f)
     order = {"critical": 0, "attention": 1, "normal": 2}
     return sorted(out, key=lambda x: order[x["level"]])
 
@@ -222,7 +327,7 @@ async def briefing(p: Principal = Depends(current_principal)):
 TIMELINE_SQL = """
 select * from (
   select e.at, case e.event when 'created' then 'task_created' else e.event end kind, t.kind detail, dt.label table_label,
-         coalesce(pr.full_name, '') who, null::int amount, null::text note
+         coalesce(pr.full_name, '') who, null::int amount, t.source note
   from task_events e join tasks t on t.id = e.task_id join dining_tables dt on dt.id = t.table_id left join profiles pr on pr.user_id = e.actor
   union all
   select o.created_at, 'order', o.source, dt.label, coalesce(pr.full_name, ''), o.total_paise, '#' || o.number
@@ -250,6 +355,9 @@ def describe(r) -> tuple[str, str]:
     """(level, sentence) for one recorded event."""
     table, place, who, k = f"Table {r['table_label']}", f"table {r['table_label']}", r["who"] or "Someone", r["kind"]
     if k == "task_created":
+        if r["note"] == "camera":
+            seen = "guests seated at a table nobody has opened" if r["detail"] == "greet" else "what looks like a raised hand"
+            return "normal", f"{table}: the camera saw {seen}. Task created."
         return "normal", f"{table} needs {KIND.get(r['detail'], 'help')}. Task created."
     if k == "reminded":
         return "attention", f"{table}: no answer after 30 seconds. Reminder sent."

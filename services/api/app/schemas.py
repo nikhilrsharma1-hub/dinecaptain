@@ -1,8 +1,9 @@
 import re
 import uuid
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 Role = Literal["owner", "manager", "captain", "waiter", "chef", "cashier", "cleaner"]
 InviteRole = Literal["manager", "captain", "waiter", "chef", "cashier", "cleaner"]
@@ -363,3 +364,101 @@ class SandboxOutcomeIn(In):
 
 class AskIn(In):
     question: Literal["attention", "sales", "waiting", "kitchen", "team"]
+
+
+# ---------- phase 5: cameras ----------
+
+Module = Literal["occupancy", "raised_hand"]
+
+
+class CameraIn(In):
+    name: str = Field(min_length=1, max_length=60)
+    section_id: uuid.UUID | None = None
+    source_kind: Literal["rtsp", "fixture"] = "rtsp"
+    network: Literal["internet", "onsite"] = "onsite"
+    stream_url: str = Field(min_length=3, max_length=500)
+    modules: list[Module] = Field(default_factory=lambda: ["occupancy", "raised_hand"], max_length=2)
+
+
+class CameraPatch(In):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    section_id: uuid.UUID | None = None
+    network: Literal["internet", "onsite"] | None = None
+    # Leave out to keep the stored address. It is never sent back, so it can't be edited in place.
+    stream_url: str | None = Field(default=None, min_length=3, max_length=500)
+    enabled: bool | None = None
+    modules: list[Module] | None = Field(default=None, max_length=2)
+
+
+class ZoneIn(In):
+    table_id: uuid.UUID
+    # Corners as fractions of the picture, in drawing order.
+    polygon: list[tuple[float, float]] = Field(min_length=3, max_length=12)
+
+    @field_validator("polygon")
+    @classmethod
+    def _inside(cls, v):
+        if any(not (0 <= x <= 1 and 0 <= y <= 1) for x, y in v):
+            raise ValueError("Every corner must be inside the picture.")
+        area = abs(sum(v[i][0] * v[(i + 1) % len(v)][1] - v[(i + 1) % len(v)][0] * v[i][1] for i in range(len(v)))) / 2
+        if area < 0.002:
+            raise ValueError("This area is too small to be a table.")
+        return [(round(x, 4), round(y, 4)) for x, y in v]
+
+
+class ZonesIn(In):
+    zones: list[ZoneIn] = Field(max_length=60)
+
+
+class WorkerIn(In):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class CameraBeat(In):
+    id: uuid.UUID
+    health: Literal["ok", "degraded", "frozen", "dark", "unreachable"]
+    detail: str = Field(default="", max_length=200)
+    last_frame_at: datetime | None = None
+    fps: float | None = Field(default=None, ge=0, le=240)
+    width: int | None = Field(default=None, ge=1, le=10000)
+    height: int | None = Field(default=None, ge=1, le=10000)
+
+
+class HeartbeatIn(In):
+    version: str = Field(default="", max_length=40)
+    cameras: list[CameraBeat] = Field(default_factory=list, max_length=64)
+
+
+class ObservationIn(In):
+    idempotency_key: str = Field(min_length=8, max_length=80)
+    camera_id: uuid.UUID
+    table_id: uuid.UUID
+    kind: Module
+    confidence: float = Field(ge=0, le=1)
+    observed_at: datetime
+    mapping_version: int = Field(ge=1)
+    model: str = Field(default="", max_length=60)
+    # occupancy only
+    state: Literal["occupied", "vacant"] | None = None
+    guest_count: int = Field(default=0, ge=0, le=50)
+
+    @field_validator("observed_at")
+    @classmethod
+    def _aware(cls, v: datetime):
+        if v.tzinfo is None:
+            raise ValueError("Include a timezone.")
+        return v
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if self.kind == "occupancy" and self.state is None:
+            raise ValueError("An occupancy report needs a state.")
+        return self
+
+
+class ObservationsIn(In):
+    events: list[ObservationIn] = Field(min_length=1, max_length=100)
+
+
+class SnapshotIn(In):
+    jpeg_b64: str = Field(min_length=100, max_length=540_000)

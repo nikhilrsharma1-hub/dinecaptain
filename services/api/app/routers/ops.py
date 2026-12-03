@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
-from .. import billing, live
+from .. import billing, live, vision
 from ..audit import audit
 from ..db import tx
 from ..deps import Principal, current_principal
@@ -18,7 +18,7 @@ from .floor import TABLE_COLS, current_outlet
 router = APIRouter(prefix="/api/v1/ops", tags=["ops"])
 
 TASK_COLS = (
-    "t.id, t.table_id, dt.label table_label, t.session_id, t.order_id, t.kind, t.source, t.note, t.status, t.escalation_level, "
+    "t.id, t.table_id, dt.label table_label, t.session_id, t.order_id, t.kind, t.source, t.confidence, t.note, t.status, t.escalation_level, "
     "t.created_at, t.acked_at, t.acked_by, coalesce(pr.full_name, '') acked_by_name"
 )
 
@@ -72,6 +72,8 @@ async def board_payload(conn, p: Principal) -> dict:
         ).all()
     }
     by_table = {s["table_id"]: s for s in sessions}
+    seen = await vision.table_views(conn)
+    now = datetime.now(UTC)
     out_tables = []
     for t in tables:
         s, n = by_table.get(t["id"]), needs.get(t["id"])
@@ -84,21 +86,27 @@ async def board_payload(conn, p: Principal) -> dict:
             state = "ordered" if items else "seated"
         elif n and n.cleaning:
             state = "cleaning"
+        bill = await billing.bill_view(conn, s["id"]) if s else None
+        view = seen.get(t["id"])
+        if view:
+            # Paid, and the camera has seen nobody there for a while: suggest closing. A person still decides.
+            view["looks_empty"] = bool(
+                s and bill["status"] == "paid" and view["state"] == "vacant" and now - view["since"] >= vision.LOOKS_EMPTY_AFTER
+            )
         out_tables.append(
             {
                 **t,
                 "state": state,
+                "vision": view,
                 "level": (n.level or 0) if n else 0,
-                "session": {"id": s["id"], "opened_at": s["opened_at"], "orders": t_orders, "bill": await billing.bill_view(conn, s["id"])}
-                if s
-                else None,
+                "session": {"id": s["id"], "opened_at": s["opened_at"], "orders": t_orders, "bill": bill} if s else None,
             }
         )
     return {
         "sections": [dict(s) for s in sections],
         "tables": out_tables,
         "tasks": [dict(t) | {"mine": t["acked_by"] == p.user_id} for t in tasks],
-        "now": datetime.now(UTC),
+        "now": now,
     }
 
 
