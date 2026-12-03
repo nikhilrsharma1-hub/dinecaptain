@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Bell, BellRing, Brush, Check, ChefHat, Droplets, Hand, LayoutGrid, LogOut, MessageSquare, Plus, Receipt, Search, Smartphone, Utensils, Volume2, VolumeX, WifiOff } from "lucide-react";
+import { Bell, BellRing, Brush, Cctv, Check, ChefHat, Droplets, Hand, LayoutGrid, LogOut, MessageSquare, Plus, Receipt, Search, Smartphone, Users, Utensils, Volume2, VolumeX, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmt } from "@/lib/money";
 import { mmss } from "@/lib/time";
@@ -16,11 +16,11 @@ import { ReasonDialog } from "./Billing";
 import { newKey, useLive, useTick } from "./useLive";
 
 type Tab = "tasks" | "tables" | "order";
-export const TASK_ICON: Record<TaskKind, typeof Hand> = { call_waiter: Hand, water: Droplets, bill: Receipt, serve: Utensils, clean: Brush, other: MessageSquare };
+export const TASK_ICON: Record<TaskKind, typeof Hand> = { call_waiter: Hand, water: Droplets, bill: Receipt, serve: Utensils, clean: Brush, other: MessageSquare, greet: Users };
 export const STATE_LABEL = { free: "Free", seated: "Seated", ordered: "Dining", attention: "Needs attention", cleaning: "Needs reset" } as const;
 const ESCALATE = [30, 60, 120];
 const NEXT_STEP = ["Reminder in", "Goes to backup in", "Goes to captain in"];
-const DONE_LABEL: Record<TaskKind, string> = { call_waiter: "Attended", water: "Water served", bill: "Bill delivered", serve: "Served", clean: "Table is ready", other: "Done" };
+const DONE_LABEL: Record<TaskKind, string> = { call_waiter: "Attended", water: "Water served", bill: "Bill delivered", serve: "Served", clean: "Table is ready", other: "Done", greet: "Greeted" };
 const LEADS = ["owner", "manager", "captain"];
 
 /** A short two-tone chime, made in the browser so there is no audio file to load. Silent if the browser blocks it. */
@@ -169,11 +169,12 @@ function TaskCard({ t, age, onAck, onDone, board }: { t: LiveTask; age: number; 
         <div className="min-w-0 flex-1">
           <h3 className="flex items-center gap-1.5 text-md font-bold"><Icon size={17} className={urgent ? "text-crit" : "text-ink-2"} aria-hidden />{TASK_LABEL[t.kind]}</h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm text-ink-2">
-            {t.source === "guest" ? <><Smartphone size={13} aria-hidden /> Guest phone</> : t.source === "kitchen" ? <><ChefHat size={13} aria-hidden /> Kitchen</> : <>Floor</>}
+            {t.source === "camera" ? <><Cctv size={13} aria-hidden /> Camera{t.confidence !== null && `, ${Math.round(t.confidence * 100)}% sure`}</> : t.source === "guest" ? <><Smartphone size={13} aria-hidden /> Guest phone</> : t.source === "kitchen" ? <><ChefHat size={13} aria-hidden /> Kitchen</> : <>Floor</>}
             {t.escalation_level >= 2 && fresh && <span className="font-semibold text-crit">· escalated</span>}
             {!fresh && <span className="font-semibold text-ink">· {t.mine ? "you're on it" : `${t.acked_by_name || "A teammate"} is on it`}</span>}
           </p>
           {t.note && t.source === "guest" && <p className="mt-1 text-sm text-ink">“{t.note}”</p>}
+          {t.source === "camera" && <p className="mt-1 text-sm text-ink">{t.kind === "greet" ? "The camera sees people sitting here and the table isn't open yet." : "The camera saw what looks like a raised hand. Please check."}</p>}
         </div>
         <div className="text-right">
           <p className={cn("tnum text-lg font-extrabold", urgent ? "text-crit" : "text-ink")}>{mmss(age)}</p>
@@ -254,6 +255,14 @@ export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, on
         {canOrder && onOrder && <Button size="lg" className="flex-1" icon={<Plus size={18} aria-hidden />} onClick={() => onOrder(table.id)}>Take order</Button>}
       </div>}>
       <p className="text-md font-semibold">{STATE_LABEL[table.state]} <span className="font-normal text-ink-2">· {table.seats} seats</span></p>
+      {table.vision && (
+        <p className={cn("mt-2 flex items-start gap-2 rounded-lg px-3 py-2 text-sm", table.vision.looks_empty ? "bg-warn-soft text-ink" : "bg-surface-2 text-ink-2")}>
+          <Cctv size={15} className="mt-0.5 shrink-0" aria-hidden />
+          <span>{table.vision.looks_empty ? "Paid, and the camera has seen nobody here for a few minutes. Close the table once you've checked."
+            : table.vision.state === "occupied" ? `Camera sees about ${table.vision.guest_count} ${table.vision.guest_count === 1 ? "person" : "people"} seated.`
+            : table.vision.state === "vacant" ? "Camera sees nobody seated." : `Camera view unknown: ${table.vision.reason.toLowerCase()}.`}</span>
+        </p>
+      )}
       {!s ? <p className="mt-3 text-md text-ink-2">Nobody is seated here. Guests can scan the QR code, or you can take their order.</p> : s.orders.length === 0 ? <p className="mt-3 text-md text-ink-2">Seated, nothing ordered yet.</p> : (
         <>
           {s.orders.map((o) => (

@@ -87,7 +87,7 @@ export function LiveFloor() {
                     const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
                     const hot = t.state === "attention";
                     return (
-                      <g key={t.id} tabIndex={0} role="button" aria-label={`Table ${t.label}, ${STATE_LABEL[t.state]}${t.session ? `, ${fmt(t.session.bill.total_paise)}` : ""}`}
+                      <g key={t.id} tabIndex={0} role="button" aria-label={`Table ${t.label}, ${STATE_LABEL[t.state]}${t.session ? `, ${fmt(t.session.bill.total_paise)}` : ""}${t.vision?.looks_empty ? ", camera sees it empty" : t.vision?.state === "occupied" && !t.session ? `, camera sees ${t.vision.guest_count} seated` : ""}`}
                         transform={`rotate(${t.rotation} ${cx} ${cy})`} className="cursor-pointer outline-none [&:focus-visible>.body]:stroke-[5]"
                         onClick={() => setDetail(t.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetail(t.id); } }}>
                         <Chairs t={t} />
@@ -97,6 +97,12 @@ export function LiveFloor() {
                         <g transform={`rotate(${-t.rotation} ${cx} ${cy})`} className="pointer-events-none">
                           <text x={cx} y={cy - 4} textAnchor="middle" className="fill-ink text-[22px] font-bold">{t.label}</text>
                           <text x={cx} y={cy + 20} textAnchor="middle" className="fill-ink text-[14px] font-semibold">{t.state === "attention" ? "Waiting" : STATE_LABEL[t.state]}</text>
+                          {t.vision && t.vision.state !== "unknown" && (t.vision.looks_empty || (t.vision.state === "occupied" && !t.session)) && (
+                            <g transform={`translate(${t.x + t.w - 6} ${t.y + 6})`}>
+                              <circle r={13} className="fill-warn stroke-surface" strokeWidth={2} />
+                              <text y={5} textAnchor="middle" className="fill-ink-inverse text-[14px] font-extrabold">{t.vision.looks_empty ? "?" : t.vision.guest_count}</text>
+                            </g>
+                          )}
                         </g>
                       </g>
                     );

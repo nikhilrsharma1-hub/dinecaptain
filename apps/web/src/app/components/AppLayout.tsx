@@ -21,12 +21,12 @@ const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; mana
   { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
   { to: "/app/floor", label: "Floor plan", icon: Armchair, managers: true },
   { to: "/app/menu", label: "Menu", icon: BookOpen },
+  { to: "/app/cameras", label: "Cameras", icon: Cctv, leads: true },
   { to: "/app/staff", label: "Staff", icon: Users, managers: true },
   { to: "/app/reports", label: "Reports", icon: BarChart3, managers: true },
   { to: "/app/settings", label: "Settings", icon: Settings },
 ];
 const SOON = [
-  { label: "Cameras", icon: Cctv },
   { label: "Inventory", icon: ReceiptText },
 ];
 

@@ -3,14 +3,19 @@
 A white-labelled, multi-tenant cloud restaurant platform: guest QR ordering, waiter and kitchen apps,
 a live floor, and an E-Operator that turns camera and operational signals into actionable tasks.
 
-> **Status: Phase 4 (checkout and E-Operator).** Restaurants can sign up, set up their brand, staff, floor plan, menu,
+> **Status: Phase 5 (cameras).** Restaurants can sign up, set up their brand, staff, floor plan, menu,
 > stations and shifts. Guests scan the QR on their table (`/t/<token>`) to order, call for service, split the bill and
 > pay; the kitchen works from `/kds`; waiters get tasks on `/staff` with automatic escalation; managers watch the live
 > floor; the cashier issues bills, takes payments and closes the till at `/app/billing`; owners get a daily report and
-> E-Operator's plain-language briefing. Every restaurant's data is isolated by Postgres row-level security.
+> E-Operator's plain-language briefing. Existing CCTV can be connected at `/app/cameras` so a raised hand or an
+> ungreeted table becomes a task for staff. Every restaurant's data is isolated by Postgres row-level security.
 >
 > **Online payments run on a built-in test gateway: no real money moves.** A real provider is connected once a
-> merchant account exists. Cameras come next; the design prototype for later screens is at `/prototype` (demo data only).
+> merchant account exists.
+>
+> **Cameras are a pilot.** The logic is tested on scripted scenes, not yet on real footage; see
+> [docs/VISION_EVAL.md](docs/VISION_EVAL.md) and [services/vision](services/vision/README.md). Cameras only suggest:
+> they never open, close or bill a table.
 
 ## Run it
 

@@ -62,6 +62,10 @@ def test_clip_to_reports(tmp_path):
         hands = [e for e in api.events if e["kind"] == "raised_hand"]
         assert len(hands) == 1 and hands[0]["table_id"] == "T01" and hands[0]["confidence"] >= 0.6
         assert hands[0]["mapping_version"] == 3 and hands[0]["model"] == "replay" and len(hands[0]["idempotency_key"]) == 32
+        # People settle one after another, so the count climbs to its final value over a few seconds.
+        run_for(
+            worker, 10, until=lambda: any(e["kind"] == "occupancy" and e["table_id"] == "T01" and e["guest_count"] == 3 for e in api.events)
+        )
         occ = {e["table_id"]: e for e in api.events if e["kind"] == "occupancy"}
         assert occ["T01"]["state"] == "occupied" and occ["T01"]["guest_count"] == 3
         assert occ["T05"]["state"] == "occupied" and occ["T05"]["guest_count"] == 2

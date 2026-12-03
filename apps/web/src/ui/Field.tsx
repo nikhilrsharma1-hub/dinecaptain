@@ -108,7 +108,7 @@ export function Alert({ tone = "crit", title, children, className }: { tone?: "c
     <div role={tone === "crit" ? "alert" : "status"} className={cn("flex gap-3 rounded-lg px-4 py-3", tones[tone], className)}>
       <Icon size={18} className="mt-[1px] shrink-0" aria-hidden />
       <div className="min-w-0 text-sm">
-        {title && <p className="font-bold">{title}</p>}
+        {title && <p className={cn("font-bold", tone === "info" && "text-ink")}>{title}</p>}
         {children && <div className="text-ink-2 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline">{children}</div>}
       </div>
     </div>
