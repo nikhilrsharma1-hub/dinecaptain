@@ -12,6 +12,7 @@ dependencies = [
     "dnspython==2.9.2",
     "email-validator==2.3.0",
     "fastapi==0.165.0",
+    "httpx==0.28.1",  # WhatsApp Business Platform calls
     "psycopg[binary]==3.2.10",
     "pydantic==2.11.9",
     "pydantic-settings==2.11.0",
@@ -23,7 +24,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx==0.28.1",
     "pytest==8.4.2",
     "pytest-asyncio==1.2.0",
     "ruff==0.13.3",
