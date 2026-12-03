@@ -3,22 +3,53 @@
 A white-labelled, multi-tenant cloud restaurant platform: guest QR ordering, waiter and kitchen apps,
 a live floor, and an E-Operator that turns camera and operational signals into actionable tasks.
 
-> **Status: Phase 0 (design first).** This repository currently holds the design system and a clickable,
-> stateful prototype of the five screens that define the product. There is no backend yet. All data is
-> demo data for a fictional restaurant.
+> **Status: Phase 1 (foundation).** Restaurants can sign up, sign in, set up their profile and brand, and invite
+> staff. Every restaurant's data is isolated by Postgres row-level security. The design prototype of the
+> live-operations screens is still available at `/prototype` (demo data only).
 
 ## Run it
 
+**Everything in containers** (Postgres, API, web behind Caddy):
+
 ```bash
-pnpm install
-pnpm dev                                   # http://localhost:5173
-pnpm --filter @dinecaptain/web test        # unit tests (Vitest)
-pnpm --filter @dinecaptain/web build:prototype && pnpm --filter @dinecaptain/web e2e   # Playwright + axe
+docker compose up --build        # then open http://localhost:8080
+bash infra/smoke.sh               # optional: signs up a test restaurant through the stack
 ```
 
-`build:prototype` emits one self-contained `apps/web/dist-prototype/index.html` that can be opened or shared directly.
+**For development** (hot reload). Needs Postgres 16, Python 3.13 with [uv](https://docs.astral.sh/uv/), Node 22 with pnpm:
 
-## Prototype screens
+```bash
+psql -U postgres -c "create database dinecaptain" && psql -U postgres dinecaptain -f infra/postgres/init.sql
+cd services/api && cp .env.example .env && uv sync && uv run alembic upgrade head
+uv run uvicorn app.main:app --reload --port 8000     # API docs at http://localhost:8000/api/docs
+cd ../.. && pnpm install && pnpm dev                 # http://localhost:5173 (proxies /api to :8000)
+```
+
+Without SMTP settings, emails (password resets, invites) are not sent: they are logged by the API and listed at
+`/api/v1/dev/outbox` (development and test only).
+
+## Tests
+
+```bash
+cd services/api && uv run pytest                     # API: auth, sessions, CSRF, invites, roles, cross-tenant isolation
+cd apps/web && pnpm test                             # unit tests (Vitest)
+pnpm e2e:app                                         # browser end-to-end on a fresh database, with axe checks
+pnpm build:prototype && pnpm e2e                     # prototype flow + axe
+```
+
+API tests and `e2e:app` create their own databases; point `TEST_ADMIN_URL` at a Postgres superuser
+(default `postgresql://postgres@127.0.0.1:5432/postgres`).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `services/api` | FastAPI app, Alembic migrations, tests |
+| `apps/web` | React app (`src/app`), shared UI kit (`src/ui`), design prototype (`src/proto`) |
+| `infra` | Postgres role setup, Caddy config, smoke test |
+| `docs` | Design system, plan, architecture decisions |
+
+## Prototype screens (at `/prototype`)
 
 | Route | Screen | Device |
 | --- | --- | --- |
@@ -36,5 +67,5 @@ phone appears on the kitchen display, and food marked ready becomes a pickup tas
 
 - [Design system](docs/DESIGN_SYSTEM.md)
 - [Implementation plan](docs/IMPLEMENTATION.md)
-- [Architecture decisions](docs/adr/)
+- [Architecture decisions](docs/adr/): [stack and data layer](docs/adr/0001-stack-and-data-layer.md), [sessions](docs/adr/0002-sessions.md)
 - [SAI reuse review](docs/SAI_REUSE.md)

@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+**/dist-prototype
+**/test-results
+**/playwright-report
+services/api/.venv
+.git
