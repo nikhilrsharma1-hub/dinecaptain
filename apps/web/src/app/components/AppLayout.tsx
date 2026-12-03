@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import {
+  BarChart3, BookOpen, ChefHat, ChevronsUpDown, Cctv, LayoutDashboard, LayoutGrid, ListChecks, LogOut, Menu as MenuIcon, Moon, ReceiptText,
+  Settings, Sparkles, Sun, Users, Wallet, X,
+} from "lucide-react";
+import { cn } from "@/lib/cn";
+import { Avatar, Logo } from "@/ui";
+import { ROLE_LABEL } from "../api";
+import { useSession } from "../session";
+import { useTheme } from "../theme";
+import { Monogram } from "./Monogram";
+
+const MAIN = [
+  { to: "/app", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
+  { to: "/app/staff", label: "Staff", icon: Users, managers: true },
+  { to: "/app/settings", label: "Settings", icon: Settings },
+];
+const SOON = [
+  { label: "E-Operator", icon: Sparkles },
+  { label: "Live floor", icon: LayoutGrid },
+  { label: "Orders", icon: ReceiptText },
+  { label: "Kitchen", icon: ChefHat },
+  { label: "Menu", icon: BookOpen },
+  { label: "Billing", icon: Wallet },
+  { label: "Cameras", icon: Cctv },
+  { label: "Reports", icon: BarChart3 },
+];
+
+export function AppLayout() {
+  const me = useSession((s) => s.me)!;
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  useEffect(() => setOpen(false), [loc.pathname]);
+  const isManager = me.active?.role === "owner" || me.active?.role === "manager";
+
+  const nav = (
+    <nav aria-label="Workspace" className="flex flex-col gap-0.5 p-3">
+      {MAIN.filter((n) => !n.managers || isManager).map(({ to, label, icon: Icon, end }) => (
+        <NavLink key={to} to={to} end={end}
+          className={({ isActive }) => cn("group flex h-10 items-center gap-3 rounded-md px-3 text-[13.5px] font-semibold transition",
+            isActive ? "bg-brand text-brand-ink" : "text-ink-2 hover:bg-surface-3 hover:text-ink")}>
+          {({ isActive }) => <><Icon size={18} className={isActive ? "" : "text-ink-3 group-hover:text-ink-2"} aria-hidden />{label}</>}
+        </NavLink>
+      ))}
+      <p className="mt-5 px-3 pb-1.5 text-2xs font-bold uppercase tracking-[0.12em] text-ink-3">Coming next</p>
+      {SOON.map(({ label, icon: Icon }) => (
+        <span key={label} aria-disabled className="flex h-9 items-center gap-3 px-3 text-[13.5px] font-medium text-ink-3">
+          <Icon size={17} aria-hidden />{label}
+        </span>
+      ))}
+    </nav>
+  );
+
+  return (
+    <div className="flex min-h-dvh bg-canvas">
+      <aside className="sticky top-0 hidden h-dvh w-[240px] shrink-0 flex-col border-r bg-surface lg:flex">
+        <div className="border-b p-3"><WorkspaceSwitcher /></div>
+        <div className="flex-1 overflow-y-auto">{nav}</div>
+        <div className="border-t px-5 py-4"><Logo size={22} /></div>
+      </aside>
+
+      {open && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <button aria-label="Close menu" className="absolute inset-0 bg-ink/40 animate-fade-in" onClick={() => setOpen(false)} />
+          <div className="absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col overflow-y-auto bg-surface shadow-pop animate-slide-up">
+            <div className="flex items-center justify-between border-b p-3">
+              <div className="min-w-0 flex-1"><WorkspaceSwitcher /></div>
+              <button aria-label="Close menu" className="ml-2 grid h-9 w-9 place-items-center rounded-md hover:bg-surface-3" onClick={() => setOpen(false)}><X size={20} /></button>
+            </div>
+            {nav}
+          </div>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-surface/90 px-4 backdrop-blur md:px-6">
+          <button aria-label="Open menu" className="-ml-1 grid h-9 w-9 place-items-center rounded-md hover:bg-surface-3 lg:hidden" onClick={() => setOpen(true)}>
+            <MenuIcon size={20} />
+          </button>
+          <span className="truncate text-sm font-bold lg:hidden">{me.active?.name}</span>
+          <div className="ml-auto flex items-center gap-1"><ThemeButton /><UserMenu /></div>
+        </header>
+        <main id="main" className="min-w-0 flex-1"><Outlet /></main>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceSwitcher() {
+  const me = useSession((s) => s.me)!;
+  const nav = useNavigate();
+  const a = me.active!;
+  const many = me.workspaces.length > 1;
+  const body = (
+    <>
+      <Monogram name={a.name} color={a.primary_color} size={36} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-bold">{a.name}</span>
+        <span className="block truncate text-xs text-ink-3">{ROLE_LABEL[a.role]}</span>
+      </span>
+      {many && <ChevronsUpDown size={16} className="text-ink-3" aria-hidden />}
+    </>
+  );
+  return many ? (
+    <button onClick={() => nav("/choose")} className="flex w-full items-center gap-3 rounded-lg p-1.5 text-left hover:bg-surface-3" aria-label={`${a.name}. Switch restaurant`}>{body}</button>
+  ) : (
+    <div className="flex w-full items-center gap-3 p-1.5">{body}</div>
+  );
+}
+
+function ThemeButton() {
+  const { theme, toggle } = useTheme();
+  return (
+    <button onClick={toggle} aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
+      className="grid h-9 w-9 place-items-center rounded-md text-ink-2 hover:bg-surface-3 hover:text-ink">
+      {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+    </button>
+  );
+}
+
+function UserMenu() {
+  const { me, logout } = useSession();
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  if (!me) return null;
+  const name = me.user.full_name || me.user.email;
+  return (
+    <div ref={ref} className="relative">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu" aria-label="Account menu"
+        className="flex items-center gap-2 rounded-full p-1 pr-1 hover:bg-surface-3 sm:pr-3">
+        <Avatar name={name} size={30} />
+        <span className="hidden max-w-[160px] truncate text-sm font-semibold sm:inline">{me.user.full_name.split(" ")[0] || "Account"}</span>
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-11 z-30 w-64 rounded-xl border bg-surface p-1.5 shadow-pop animate-fade-in">
+          <div className="px-3 py-2.5">
+            <p className="truncate text-sm font-bold">{name}</p>
+            <p className="truncate text-xs text-ink-3">{me.user.email}</p>
+          </div>
+          <div className="my-1 h-px bg-line" />
+          <MenuItem icon={<Settings size={16} />} onClick={() => { setOpen(false); nav("/app/settings"); }}>Account settings</MenuItem>
+          <MenuItem icon={<LogOut size={16} />} onClick={async () => { await logout(); nav("/login", { replace: true }); }}>Sign out</MenuItem>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuItem({ icon, children, onClick }: { icon: ReactNode; children: ReactNode; onClick: () => void }) {
+  return (
+    <button role="menuitem" onClick={onClick} className="flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-surface-3 hover:text-ink">
+      {icon}{children}
+    </button>
+  );
+}

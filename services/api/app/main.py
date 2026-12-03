@@ -1,0 +1,143 @@
+import asyncio
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+import structlog
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from . import mail
+from .config import get_settings
+from .db import dispose, tx
+from .deps import UNSAFE
+from .errors import ApiError, api_error_handler, validation_handler
+from .routers import auth, staff, workspace
+
+VERSION = "0.1.0"
+
+structlog.configure(
+    processors=[
+        structlog.contextvars.merge_contextvars,
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.JSONRenderer(),
+    ],
+    wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
+)
+log = structlog.get_logger("api")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    stop = asyncio.Event()
+    task = asyncio.create_task(mail.worker(stop)) if get_settings().outbox_worker else None
+    yield
+    stop.set()
+    if task:
+        await task
+    await dispose()
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    app = FastAPI(
+        title="DineCaptain API",
+        version=VERSION,
+        lifespan=lifespan,
+        docs_url=None if s.is_prod else "/api/docs",
+        openapi_url=None if s.is_prod else "/api/openapi.json",
+    )
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        rid = request.headers.get("x-request-id") or uuid.uuid4().hex
+        request.state.request_id = rid[:64]
+        structlog.contextvars.bind_contextvars(request_id=request.state.request_id)
+        # Writes must be JSON: a cross-site HTML form can't send that without a CORS preflight.
+        if request.method in UNSAFE and request.headers.get("content-length", "0") != "0":
+            if not request.headers.get("content-type", "").startswith("application/json"):
+                return JSONResponse(
+                    {
+                        "error": {
+                            "code": "unsupported_media_type",
+                            "message": "Send JSON.",
+                            "fields": {},
+                            "request_id": request.state.request_id,
+                        }
+                    },
+                    status_code=415,
+                )
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+        finally:
+            structlog.contextvars.clear_contextvars()
+        response.headers["x-request-id"] = request.state.request_id
+        response.headers["cache-control"] = "no-store"
+        response.headers["x-content-type-options"] = "nosniff"
+        log.info(
+            "request",
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            ms=round((time.perf_counter() - start) * 1000, 1),
+            request_id=request.state.request_id,
+        )
+        return response
+
+    if s.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=s.cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["content-type", "x-csrf-token"],
+        )
+
+    app.add_exception_handler(ApiError, api_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_handler)
+
+    @app.get("/api/health", tags=["ops"])
+    async def health():
+        try:
+            async with tx() as conn:
+                await conn.execute(text("select 1"))
+            db = "ok"
+        except Exception:  # noqa: BLE001
+            db = "down"
+        return JSONResponse(
+            {"status": "ok" if db == "ok" else "degraded", "db": db, "version": VERSION}, status_code=200 if db == "ok" else 503
+        )
+
+    if not s.is_prod:
+
+        @app.get("/api/v1/dev/outbox", tags=["dev"])
+        async def dev_outbox(to: str | None = None):
+            """Local/test only: read queued emails (reset and invite links) without an SMTP server."""
+            async with tx() as conn:
+                rows = (
+                    (
+                        await conn.execute(
+                            text(
+                                "select id, to_email, subject, body_text, kind, created_at from app.email_outbox "
+                                "where (cast(:to as text) is null or to_email = :to) order by id desc limit 20"
+                            ),
+                            {"to": to.lower() if to else None},
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+            return [dict(r) for r in rows]
+
+    for r in (auth.router, workspace.router, staff.router):
+        app.include_router(r)
+    return app
+
+
+app = create_app()

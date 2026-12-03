@@ -1,0 +1,115 @@
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation, useRouteError } from "react-router";
+import { Button, Logo, Spinner } from "@/ui";
+import { AppLayout } from "./components/AppLayout";
+import { Toasts } from "./components/Toasts";
+import { Choose } from "./routes/Choose";
+import { Join } from "./routes/Join";
+import { Login } from "./routes/Login";
+import { Overview } from "./routes/Overview";
+import { ForgotPassword, ResetPassword } from "./routes/Recover";
+import { Settings } from "./routes/Settings";
+import { SetupBrand, SetupIndex, SetupProfile } from "./routes/Setup";
+import { Signup } from "./routes/Signup";
+import { Staff } from "./routes/Staff";
+import { homeFor, useSession } from "./session";
+import { useApplyTheme } from "./theme";
+
+const Prototype = lazy(() => import("@/proto/Shell").then((m) => ({ default: m.Shell })));
+
+function Splash() {
+  return (
+    <div className="grid min-h-dvh place-items-center" role="status" aria-label="Loading">
+      <div className="flex flex-col items-center gap-5"><Logo size={36} /><Spinner className="text-brand" /></div>
+    </div>
+  );
+}
+
+function Root() {
+  useApplyTheme();
+  const { status, load } = useSession();
+  useEffect(() => { void load(); }, [load]);
+  return (
+    <>
+      {status === "loading" ? <Splash /> : <Outlet />}
+      <Toasts />
+    </>
+  );
+}
+
+function RequireWorkspace({ managers, children }: { managers?: boolean; children?: ReactNode }) {
+  const me = useSession((s) => s.me);
+  const loc = useLocation();
+  if (!me) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
+  if (!me.active) return <Navigate to="/choose" replace />;
+  if (managers && !["owner", "manager"].includes(me.active.role)) return <Navigate to="/app" replace />;
+  return children ?? <Outlet />;
+}
+
+function RequireUser() {
+  const me = useSession((s) => s.me);
+  return me ? <Outlet /> : <Navigate to="/login" replace />;
+}
+
+function GuestOnly() {
+  const { me, next } = useSession();
+  return me ? <Navigate to={next ?? homeFor(me)} replace /> : <Outlet />;
+}
+
+function Home() {
+  const me = useSession((s) => s.me);
+  return <Navigate to={me ? homeFor(me) : "/login"} replace />;
+}
+
+function ErrorPage() {
+  const err = useRouteError() as { status?: number } | undefined;
+  const missing = err?.status === 404;
+  return (
+    <div className="grid min-h-dvh place-items-center p-6 text-center">
+      <div className="max-w-sm">
+        <Logo size={32} className="mb-8" />
+        <h1 className="text-2xl font-extrabold tracking-tight">{missing ? "This page doesn't exist" : "Something went wrong"}</h1>
+        <p className="mt-2 text-ink-2">{missing ? "Check the address, or head back to your restaurant." : "Reload the page. If it keeps happening, let us know."}</p>
+        <a href="/" className="mt-6 inline-block"><Button size="lg">Go to DineCaptain</Button></a>
+      </div>
+    </div>
+  );
+}
+
+const router = createBrowserRouter([
+  {
+    element: <Root />,
+    errorElement: <ErrorPage />,
+    children: [
+      { index: true, element: <Home /> },
+      { element: <GuestOnly />, children: [
+        { path: "login", element: <Login /> },
+        { path: "signup", element: <Signup /> },
+        { path: "forgot-password", element: <ForgotPassword /> },
+      ] },
+      { path: "reset-password", element: <ResetPassword /> },
+      { path: "join", element: <Join /> },
+      { element: <RequireUser />, children: [{ path: "choose", element: <Choose /> }] },
+      {
+        path: "app",
+        element: <RequireWorkspace><AppLayout /></RequireWorkspace>,
+        children: [
+          { index: true, element: <Overview /> },
+          { path: "settings", element: <Settings /> },
+          { element: <RequireWorkspace managers />, children: [
+            { path: "setup", element: <SetupIndex /> },
+            { path: "setup/profile", element: <SetupProfile /> },
+            { path: "setup/brand", element: <SetupBrand /> },
+            { path: "staff", element: <Staff /> },
+          ] },
+        ],
+      },
+      { path: "prototype", element: <Suspense fallback={<Splash />}><Prototype /></Suspense> },
+      { path: "*", element: <ErrorPage /> },
+    ],
+  },
+]);
+
+export function App() {
+  return <RouterProvider router={router} />;
+}

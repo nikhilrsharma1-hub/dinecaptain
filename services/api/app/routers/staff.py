@@ -1,0 +1,229 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from ..audit import audit
+from ..config import get_settings
+from ..db import tx
+from ..deps import MANAGERS, Principal, client_ip, create_session, current_principal
+from ..errors import ApiError
+from ..mail import enqueue
+from ..ratelimit import hit
+from ..schemas import AcceptInviteIn, InviteIn, MemberPatch
+from ..security import hash_password, new_token, password_problem, token_hash, verify_password
+from .auth import me_payload
+
+router = APIRouter(prefix="/api/v1", tags=["staff"])
+
+ROLE_LABEL = {
+    "owner": "Owner",
+    "manager": "Manager",
+    "captain": "Captain",
+    "waiter": "Waiter",
+    "chef": "Chef",
+    "cashier": "Cashier",
+    "cleaner": "Cleaner",
+}
+
+
+@router.get("/staff")
+async def list_staff(p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        members = (
+            (
+                await conn.execute(
+                    text(
+                        "select m.user_id, m.role, m.status, m.created_at, coalesce(pr.full_name, '') full_name, u.email "
+                        "from tenant_memberships m join auth.users u on u.id = m.user_id left join profiles pr on pr.user_id = m.user_id "
+                        "order by case m.role when 'owner' then 0 when 'manager' then 1 else 2 end, m.created_at"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        invites = (
+            (
+                await conn.execute(
+                    text(
+                        "select id, email, role, expires_at, created_at from invites where accepted_at is null and revoked_at is null "
+                        "order by created_at desc"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+    return {"members": [dict(m) for m in members], "invites": [dict(i) | {"expired": i["expires_at"] < datetime.now(UTC)} for i in invites]}
+
+
+@router.post("/staff/invites", status_code=201)
+async def invite(body: InviteIn, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    if body.role == "manager" and p.role != "owner":
+        raise ApiError(403, "forbidden", "Only the owner can invite managers.")
+    hit("invite", str(tid), 60, 3600)
+    s = get_settings()
+    token = new_token()
+    async with tx(tid, p.user_id) as conn:
+        existing = (
+            await conn.execute(
+                text("select 1 from tenant_memberships m join auth.users u on u.id = m.user_id where u.email = :e"), {"e": body.email}
+            )
+        ).first()
+        if existing:
+            raise ApiError(409, "already_member", "This person is already on your team.", {"email": "Already on your team."})
+        # Re-inviting replaces any open invite for the same email.
+        await conn.execute(
+            text("update invites set revoked_at = now() where email = :e and accepted_at is null and revoked_at is null"), {"e": body.email}
+        )
+        row = (
+            (
+                await conn.execute(
+                    text(
+                        "insert into invites (tenant_id, email, role, token_hash, invited_by, expires_at) values (:t, :e, :r, :h, :u, :x) "
+                        "returning id, email, role, expires_at, created_at"
+                    ),
+                    {
+                        "t": tid,
+                        "e": body.email,
+                        "r": body.role,
+                        "h": token_hash(token),
+                        "u": p.user_id,
+                        "x": datetime.now(UTC) + timedelta(hours=s.invite_ttl_hours),
+                    },
+                )
+            )
+            .mappings()
+            .one()
+        )
+        tname = (await conn.execute(text("select name from tenants"))).scalar_one()
+        link = f"{s.public_app_url}/join#token={token}"
+        await enqueue(
+            conn,
+            body.email,
+            f"You're invited to join {tname} on DineCaptain",
+            f"{tname} has invited you to join their team as {ROLE_LABEL[body.role]}.\n\nAccept the invite "
+            f"(valid for {s.invite_ttl_hours // 24} days):\n{link}\n",
+            "invite",
+        )
+        await audit(conn, tid, p.user_id, "invite.created", body.email, {"role": body.role})
+    # The link is returned once to the person who created it, so they can also share it directly (e.g. on WhatsApp).
+    return dict(row) | {"expired": False, "link": link}
+
+
+@router.delete("/staff/invites/{invite_id}", status_code=204)
+async def revoke_invite(invite_id: uuid.UUID, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        r = (
+            await conn.execute(
+                text("update invites set revoked_at = now() where id = :id and accepted_at is null and revoked_at is null returning email"),
+                {"id": invite_id},
+            )
+        ).first()
+        if r is None:
+            raise ApiError(404, "not_found", "Invite not found.")
+        await audit(conn, tid, p.user_id, "invite.revoked", r.email)
+
+
+@router.patch("/staff/{user_id}")
+async def patch_member(user_id: uuid.UUID, body: MemberPatch, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    if user_id == p.user_id:
+        raise ApiError(409, "self_change", "You can't change your own role or access.")
+    async with tx(tid, p.user_id) as conn:
+        m = (await conn.execute(text("select role from tenant_memberships where user_id = :u"), {"u": user_id})).first()
+        if m is None:
+            raise ApiError(404, "not_found", "Team member not found.")
+        if m.role == "owner" or ((m.role == "manager" or body.role == "manager") and p.role != "owner"):
+            raise ApiError(403, "forbidden", "Only the owner can change managers.")
+        await conn.execute(
+            text(
+                "update tenant_memberships set role = coalesce(:r, role), status = coalesce(:s, status), "
+                "updated_at = now() where user_id = :u"
+            ),
+            {"r": body.role, "s": body.status, "u": user_id},
+        )
+        if body.status == "disabled":
+            # Deactivated staff lose this restaurant immediately; their sessions here are dropped.
+            await conn.execute(
+                text("update auth.sessions set active_tenant_id = null where user_id = :u and active_tenant_id = :t"),
+                {"u": user_id, "t": tid},
+            )
+        await audit(conn, tid, p.user_id, "member.updated", str(user_id), body.model_dump(exclude_none=True))
+    return await list_staff(p)
+
+
+@router.get("/invites/lookup")
+async def lookup_invite(token: str, request: Request):
+    hit("invite-lookup", client_ip(request), 30, 900)
+    async with tx() as conn:
+        r = (
+            (await conn.execute(text("select tenant_name, email, role, expires_at from app.invite_by_token(:h)"), {"h": token_hash(token)}))
+            .mappings()
+            .first()
+        )
+        if r is None:
+            raise ApiError(404, "invalid_token", "This invite has expired or was already used. Ask your manager for a new one.")
+        has_account = (await conn.execute(text("select 1 from auth.users where email = :e"), {"e": r["email"]})).first() is not None
+    return dict(r) | {"has_account": has_account}
+
+
+@router.post("/invites/accept")
+async def accept_invite(body: AcceptInviteIn, request: Request, response: Response):
+    hit("invite-accept", client_ip(request), 10, 900)
+    try:
+        async with tx() as conn:
+            inv = (
+                await conn.execute(text("select id, tenant_id, email, role from app.invite_by_token(:h)"), {"h": token_hash(body.token)})
+            ).first()
+            if inv is None:
+                raise ApiError(404, "invalid_token", "This invite has expired or was already used. Ask your manager for a new one.")
+            u = (
+                await conn.execute(text("select id, password_hash, disabled_at from auth.users where email = :e"), {"e": inv.email})
+            ).first()
+            if u:
+                if not verify_password(body.password, u.password_hash) or u.disabled_at is not None:
+                    raise ApiError(
+                        422, "validation_error", "Some fields need attention.", {"password": "That's not the password for this account."}
+                    )
+                user_id = u.id
+            else:
+                if not body.full_name:
+                    raise ApiError(422, "validation_error", "Some fields need attention.", {"full_name": "Tell us your name."})
+                if problem := password_problem(body.password, inv.email):
+                    raise ApiError(422, "validation_error", "Some fields need attention.", {"password": problem})
+                user_id = (
+                    await conn.execute(
+                        text("insert into auth.users (email, password_hash, email_verified_at) values (:e, :h, now()) returning id"),
+                        {"e": inv.email, "h": hash_password(body.password)},
+                    )
+                ).scalar_one()
+            await conn.execute(
+                text("select set_config('app.tenant_id', :t, true), set_config('app.user_id', :u, true)"),
+                {"t": str(inv.tenant_id), "u": str(user_id)},
+            )
+            if not u:
+                await conn.execute(text("insert into profiles (user_id, full_name) values (:u, :n)"), {"u": user_id, "n": body.full_name})
+            await conn.execute(
+                text("insert into tenant_memberships (tenant_id, user_id, role) values (:t, :u, :r)"),
+                {"t": inv.tenant_id, "u": user_id, "r": inv.role},
+            )
+            await conn.execute(
+                text(
+                    "insert into outlet_memberships (tenant_id, outlet_id, user_id) "
+                    "select :t, id, :u from outlets where archived_at is null"
+                ),
+                {"t": inv.tenant_id, "u": user_id},
+            )
+            await conn.execute(text("update invites set accepted_at = now() where id = :id"), {"id": inv.id})
+            await audit(conn, inv.tenant_id, user_id, "invite.accepted", inv.email, {"role": inv.role})
+            await create_session(conn, request, response, user_id, inv.tenant_id)
+    except IntegrityError:
+        raise ApiError(409, "already_member", "You're already on this team. Sign in instead.") from None
+    return await me_payload(user_id, inv.tenant_id, inv.role)

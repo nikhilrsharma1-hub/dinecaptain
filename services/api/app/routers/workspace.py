@@ -1,0 +1,148 @@
+import json
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from ..audit import audit
+from ..config import get_settings
+from ..db import tx
+from ..deps import MANAGERS, Principal, current_principal
+from ..errors import ApiError
+from ..schemas import BrandingPatch, OnboardingPatch, OutletIn, TenantPatch
+from ..tenancy import ONBOARDING_STEPS
+
+router = APIRouter(prefix="/api/v1", tags=["workspace"])
+
+# Steps that have a working screen in this release; the rest open in later phases.
+LIVE_STEPS = {"profile", "brand", "staff"}
+
+
+@router.get("/public/config")
+async def public_config():
+    return {"base_domain": get_settings().base_domain}
+
+
+@router.get("/public/tenant")
+async def tenant_for_host(host: str = Query(max_length=253)):
+    """Public branding for a restaurant's sign-in page, looked up by hostname."""
+    async with tx() as conn:
+        r = (
+            (await conn.execute(text("select name, slug, primary_color from app.tenant_for_host(:h)"), {"h": host.split(":")[0]}))
+            .mappings()
+            .first()
+        )
+    if r is None:
+        raise ApiError(404, "not_found", "No restaurant at this address.")
+    return dict(r)
+
+
+@router.get("/tenant")
+async def get_tenant(p: Principal = Depends(current_principal)):
+    tid = p.require_tenant()
+    async with tx(tid, p.user_id) as conn:
+        t = (await conn.execute(text("select id, name, slug, restaurant_type, status, created_at from tenants"))).mappings().one()
+        b = (
+            (await conn.execute(text("select primary_color, display_font, receipt_header, show_endorsement from branding")))
+            .mappings()
+            .one()
+        )
+        d = (
+            (await conn.execute(text("select hostname, kind, status from tenant_domains where status <> 'revoked' order by kind")))
+            .mappings()
+            .all()
+        )
+    return {**t, "branding": dict(b), "domains": [dict(x) for x in d]}
+
+
+@router.patch("/tenant")
+async def patch_tenant(body: TenantPatch, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(
+            text("update tenants set name = coalesce(:n, name), restaurant_type = coalesce(:rt, restaurant_type)"),
+            {"n": body.name, "rt": body.restaurant_type},
+        )
+        await audit(conn, tid, p.user_id, "tenant.updated", None, body.model_dump(exclude_none=True))
+    return await get_tenant(p)
+
+
+@router.patch("/tenant/branding")
+async def patch_branding(body: BrandingPatch, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    fields = body.model_dump(exclude_unset=True)
+    if fields:
+        sets = ", ".join(f"{k} = :{k}" for k in fields)  # keys come from the schema, not the client
+        async with tx(tid, p.user_id) as conn:
+            await conn.execute(text(f"update branding set {sets}, updated_at = now()"), fields)  # noqa: S608
+            await audit(conn, tid, p.user_id, "branding.updated", None, fields)
+    return await get_tenant(p)
+
+
+@router.get("/outlets")
+async def outlets(p: Principal = Depends(current_principal)):
+    tid = p.require_tenant()
+    async with tx(tid, p.user_id) as conn:
+        rows = (
+            (await conn.execute(text("select id, name, address, timezone from outlets where archived_at is null order by created_at")))
+            .mappings()
+            .all()
+        )
+    return [dict(r) for r in rows]
+
+
+@router.patch("/outlets/{outlet_id}")
+async def patch_outlet(outlet_id: str, body: OutletIn, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    try:
+        async with tx(tid, p.user_id) as conn:
+            r = (
+                (
+                    await conn.execute(
+                        text(
+                            "update outlets set name = :n, address = :a, timezone = :tz where id = cast(:id as uuid) "
+                            "returning id, name, address, timezone"
+                        ),
+                        {"n": body.name, "a": body.address, "tz": body.timezone, "id": outlet_id},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+    except IntegrityError:
+        raise ApiError(
+            422, "validation_error", "Some fields need attention.", {"name": "You already have an outlet with this name."}
+        ) from None
+    if r is None:
+        raise ApiError(404, "not_found", "Outlet not found.")
+    return dict(r)
+
+
+@router.get("/onboarding")
+async def onboarding(p: Principal = Depends(current_principal)):
+    tid = p.require_tenant()
+    async with tx(tid, p.user_id) as conn:
+        rows = {r.step: r for r in (await conn.execute(text("select step, status, data, updated_at from onboarding_steps"))).all()}
+    steps = [{"step": s, "status": rows[s].status, "data": rows[s].data, "available": s in LIVE_STEPS} for s in ONBOARDING_STEPS]
+    done = sum(1 for s in steps if s["status"] in ("done", "skipped"))
+    return {"steps": steps, "done": done, "total": len(steps)}
+
+
+@router.patch("/onboarding/{step}")
+async def patch_onboarding(step: str, body: OnboardingPatch, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    if step not in ONBOARDING_STEPS:
+        raise ApiError(404, "not_found", "Unknown setup step.")
+    if body.status == "done" and step not in LIVE_STEPS:
+        raise ApiError(409, "step_unavailable", "This step opens in a later release.")
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(
+            text(
+                "update onboarding_steps set status = coalesce(:s, status), "
+                "data = case when cast(:d as jsonb) is null then data else data || cast(:d as jsonb) end, "
+                "updated_at = now() where step = :step"
+            ),
+            {"s": body.status, "d": json.dumps(body.data) if body.data is not None else None, "step": step},
+        )
+        await audit(conn, tid, p.user_id, "onboarding.updated", step, {"status": body.status})
+    return await onboarding(p)

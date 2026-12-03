@@ -5,3 +5,4 @@ export * from "./Segmented";
 export * from "./Avatar";
 export * from "./Sheet";
 export * from "./Logo";
+export * from "./Field";

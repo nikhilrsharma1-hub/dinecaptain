@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "pnpm --filter @dinecaptain/web dev",
     "build": "pnpm --filter @dinecaptain/web build",
-    "test": "pnpm --filter @dinecaptain/web test"
+    "test": "pnpm --filter @dinecaptain/web test",
+    "e2e:app": "pnpm --filter @dinecaptain/web e2e:app",
+    "api": "cd services/api && uv run uvicorn app.main:app --reload --port 8000"
   }
 }
