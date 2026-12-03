@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { Alert, Button, Field, Input, PasswordInput, PasswordMeter, Spinner, passwordScore } from "@/ui";
 import { api, ApiError, ROLE_LABEL, type Me, type Role } from "../api";
 import { AuthLayout } from "../components/AuthLayout";
-import { useSession } from "../session";
+import { homeFor, useSession } from "../session";
 import { useForm } from "../useForm";
 import { tokenFromHash } from "./Recover";
 
@@ -29,7 +29,7 @@ export function Join() {
       const me = await api<Me>("/invites/accept", { body: { token, password: v.password, full_name: info?.has_account ? null : v.full_name } });
       history.replaceState(null, "", window.location.pathname);
       setMe(me);
-      nav("/app", { replace: true });
+      nav(homeFor(me), { replace: true });
     },
     (v) => info?.has_account ? { password: v.password ? undefined : "Enter your password." } : {
       full_name: v.full_name.trim().length >= 2 ? undefined : "Tell us your name.",

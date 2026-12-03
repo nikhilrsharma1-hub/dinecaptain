@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     # Background loop that delivers app.email_outbox. Off in tests (they read the outbox directly).
     outbox_worker: bool = True
+    # Background loop that escalates unanswered floor tasks. Off in tests (they tick it by hand).
+    scheduler: bool = True
     cors_origins: list[str] = Field(default_factory=list)
 
     @property

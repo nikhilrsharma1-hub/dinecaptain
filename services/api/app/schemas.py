@@ -261,3 +261,43 @@ class AssignmentIn(In):
 
 class AssignmentsIn(In):
     assignments: list[AssignmentIn] = Field(max_length=300)
+
+
+# ---------- phase 3: live operations ----------
+
+
+class GuestSessionIn(In):
+    qr_token: str = Field(min_length=10, max_length=100)
+
+
+class OrderLineIn(In):
+    item_id: uuid.UUID
+    qty: int = Field(ge=1, le=20)
+    option_ids: list[uuid.UUID] = Field(default_factory=list, max_length=30)
+    note: str = Field(default="", max_length=200)
+
+
+class OrderIn(In):
+    # Made up by the client once per order attempt, so a retry on a bad connection can't order twice.
+    idempotency_key: str = Field(min_length=8, max_length=80)
+    items: list[OrderLineIn] = Field(min_length=1, max_length=40)
+    note: str = Field(default="", max_length=300)
+    allergy_note: str = Field(default="", max_length=300)
+
+
+class StaffOrderIn(OrderIn):
+    table_id: uuid.UUID
+
+
+class GuestRequestIn(In):
+    kind: Literal["call_waiter", "water", "bill", "other"]
+    note: str = Field(default="", max_length=200)
+
+
+class CancelItemIn(In):
+    reason: str = Field(min_length=2, max_length=120)
+
+
+class AdvanceIn(In):
+    to: Literal["preparing", "ready"]
+    station_id: uuid.UUID | None = None

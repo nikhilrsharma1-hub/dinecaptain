@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -11,12 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from . import mail
+from . import live, mail
 from .config import get_settings
 from .db import dispose, tx
 from .deps import UNSAFE
 from .errors import ApiError, api_error_handler, validation_handler
-from .routers import auth, floor, menu, shifts, staff, workspace
+from .events import hub
+from .routers import auth, floor, guest, kds, menu, ops, shifts, staff, workspace
 
 VERSION = "0.1.0"
 
@@ -32,14 +34,29 @@ structlog.configure(
 log = structlog.get_logger("api")
 
 
+async def scheduler(stop: asyncio.Event) -> None:
+    """Escalates unanswered tasks. Safe to run in every API process: rows are claimed with SKIP LOCKED."""
+    while not stop.is_set():
+        try:
+            await live.run_escalations()
+        except Exception as e:  # noqa: BLE001 - a database blip must not kill the loop
+            log.warning("escalation_tick_failed", error=type(e).__name__)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), 5)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    s = get_settings()
     stop = asyncio.Event()
-    task = asyncio.create_task(mail.worker(stop)) if get_settings().outbox_worker else None
+    jobs = [asyncio.create_task(hub.run(stop))]
+    if s.outbox_worker:
+        jobs.append(asyncio.create_task(mail.worker(stop)))
+    if s.scheduler:
+        jobs.append(asyncio.create_task(scheduler(stop)))
     yield
     stop.set()
-    if task:
-        await task
+    await asyncio.gather(*jobs, return_exceptions=True)
     await dispose()
 
 
@@ -135,7 +152,7 @@ def create_app() -> FastAPI:
                 )
             return [dict(r) for r in rows]
 
-    for r in (auth.router, workspace.router, staff.router, floor.router, menu.router, shifts.router):
+    for r in (auth.router, workspace.router, staff.router, floor.router, menu.router, shifts.router, guest.router, ops.router, kds.router):
         app.include_router(r)
     return app
 

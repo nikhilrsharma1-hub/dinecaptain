@@ -3,7 +3,7 @@ import { ChevronRight, LogOut } from "lucide-react";
 import { Button } from "@/ui";
 import { api, ROLE_LABEL, type Me } from "../api";
 import { AuthLayout } from "../components/AuthLayout";
-import { useSession } from "../session";
+import { homeFor, useSession } from "../session";
 import { Monogram } from "../components/Monogram";
 
 export function Choose() {
@@ -11,8 +11,9 @@ export function Choose() {
   const { me, set, logout } = useSession();
   if (!me) return null;
   const pick = async (tenant_id: string) => {
-    set(await api<Me>("/auth/switch", { body: { tenant_id } }));
-    nav("/app", { replace: true });
+    const next = await api<Me>("/auth/switch", { body: { tenant_id } });
+    set(next);
+    nav(homeFor(next), { replace: true });
   };
   return (
     <AuthLayout title="Choose a restaurant" sub={`Signed in as ${me.user.email}`}>

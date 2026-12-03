@@ -18,6 +18,7 @@ os.environ.update(
         "DC_MIGRATION_DATABASE_URL": ADMIN.replace("postgresql://", "postgresql+psycopg://").rsplit("/", 1)[0] + f"/{DB}",
         "DC_RATE_LIMIT_ENABLED": "false",
         "DC_OUTBOX_WORKER": "false",
+        "DC_SCHEDULER": "false",
         "DC_PUBLIC_APP_URL": "http://app.test",
     }
 )

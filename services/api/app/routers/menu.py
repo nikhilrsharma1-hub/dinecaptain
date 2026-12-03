@@ -9,6 +9,7 @@ from ..audit import audit
 from ..db import tx
 from ..deps import MANAGERS, Principal, current_principal
 from ..errors import ApiError, not_found
+from ..events import emit
 from ..schemas import AvailabilityIn, CategoryIn, ItemIn, MenuImportIn, ReorderIn
 from .floor import current_outlet, dup
 
@@ -54,8 +55,12 @@ async def draft_tree(conn) -> list[dict]:
 
 
 def publishable(tree: list[dict]) -> list[dict]:
-    """What guests see: drop empty categories. Availability is part of the snapshot and can be toggled live later."""
-    return [c for c in tree if c["items"]]
+    """What guests see: drop empty categories. Sold-out is live state, not part of a published version."""
+    return [{**c, "items": [{k: v for k, v in i.items() if k != "available"} for i in c["items"]]} for c in tree if c["items"]]
+
+
+def _same(snapshot: list[dict], tree: list[dict]) -> bool:
+    return publishable(snapshot) == publishable(tree)
 
 
 async def menu_payload(conn) -> dict:
@@ -66,7 +71,7 @@ async def menu_payload(conn) -> dict:
     return {
         "categories": tree,
         "published": {"version": last.version, "item_count": last.item_count, "published_at": last.published_at} if last else None,
-        "has_unpublished_changes": last is None or last.snapshot != publishable(tree),
+        "has_unpublished_changes": last is None or not _same(last.snapshot, tree),
     }
 
 
@@ -191,6 +196,7 @@ async def set_availability(item_id: uuid.UUID, body: AvailabilityIn, p: Principa
         )
         if r.rowcount == 0:
             raise not_found("Dish not found.")
+        await emit(conn, tid, "menu")  # guests' phones and the waiter app pick it up straight away
         return await menu_payload(conn)
 
 

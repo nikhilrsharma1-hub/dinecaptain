@@ -10,4 +10,4 @@ USER dc
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
 # Migrations run as the schema owner (DC_MIGRATION_DATABASE_URL); the server runs as dc_app (DC_DATABASE_URL).
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --no-access-log"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --no-access-log --timeout-graceful-shutdown 5"]

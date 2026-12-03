@@ -2,6 +2,10 @@ import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation, useRouteError } from "react-router";
 import { Button, Logo, Spinner } from "@/ui";
 import { AppLayout } from "./components/AppLayout";
+import { GuestApp } from "./live/GuestApp";
+import { Kitchen } from "./live/Kitchen";
+import { LiveFloor } from "./live/LiveFloor";
+import { WaiterApp } from "./live/WaiterApp";
 import { ConfirmHost } from "./components/Confirm";
 import { Toasts } from "./components/Toasts";
 import { Choose } from "./routes/Choose";
@@ -41,12 +45,16 @@ function Root() {
   );
 }
 
-function RequireWorkspace({ managers, children }: { managers?: boolean; children?: ReactNode }) {
+const LEADS = ["owner", "manager", "captain"];
+const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS };
+
+function RequireWorkspace({ managers, only, children }: { managers?: boolean; only?: keyof typeof ROLES; children?: ReactNode }) {
   const me = useSession((s) => s.me);
   const loc = useLocation();
   if (!me) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
   if (!me.active) return <Navigate to="/choose" replace />;
   if (managers && !["owner", "manager"].includes(me.active.role)) return <Navigate to="/app" replace />;
+  if (only && !ROLES[only].includes(me.active.role)) return <Navigate to={homeFor(me)} replace />;
   return children ?? <Outlet />;
 }
 
@@ -108,8 +116,12 @@ const router = createBrowserRouter([
             { path: "floor", element: <Floor /> },
           ] },
           { path: "menu", element: <Menu /> },
+          { path: "live", element: <RequireWorkspace only="leads"><LiveFloor /></RequireWorkspace> },
         ],
       },
+      { path: "staff", element: <RequireWorkspace only="floor"><WaiterApp /></RequireWorkspace> },
+      { path: "kds", element: <RequireWorkspace only="kitchen"><Kitchen /></RequireWorkspace> },
+      { path: "t/:token", element: <GuestApp /> },
       { path: "prototype", element: <Suspense fallback={<Splash />}><Prototype /></Suspense> },
       { path: "*", element: <ErrorPage /> },
     ],

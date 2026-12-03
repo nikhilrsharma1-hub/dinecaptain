@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import {
   Armchair, BarChart3, BookOpen, ChefHat, ChevronsUpDown, Cctv, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, Radio, ReceiptText,
-  Settings, Sparkles, Sun, Users, Wallet, X,
+  Settings, Smartphone, Sparkles, Sun, Users, Wallet, X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Avatar, Logo } from "@/ui";
@@ -11,8 +11,11 @@ import { useSession } from "../session";
 import { useTheme } from "../theme";
 import { Monogram } from "./Monogram";
 
-const MAIN = [
+const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; managers?: boolean; leads?: boolean; floor?: boolean; kitchen?: boolean }[] = [
   { to: "/app", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/app/live", label: "Live floor", icon: Radio, leads: true },
+  { to: "/staff", label: "Waiter app", icon: Smartphone, floor: true },
+  { to: "/kds", label: "Kitchen display", icon: ChefHat, kitchen: true },
   { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
   { to: "/app/floor", label: "Floor plan", icon: Armchair, managers: true },
   { to: "/app/menu", label: "Menu", icon: BookOpen },
@@ -21,9 +24,7 @@ const MAIN = [
 ];
 const SOON = [
   { label: "E-Operator", icon: Sparkles },
-  { label: "Live floor", icon: Radio },
   { label: "Orders", icon: ReceiptText },
-  { label: "Kitchen", icon: ChefHat },
   { label: "Billing", icon: Wallet },
   { label: "Cameras", icon: Cctv },
   { label: "Reports", icon: BarChart3 },
@@ -34,11 +35,13 @@ export function AppLayout() {
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname]);
-  const isManager = me.active?.role === "owner" || me.active?.role === "manager";
+  const role = me.active?.role;
+  const isManager = role === "owner" || role === "manager";
+  const isLead = isManager || role === "captain";
 
   const nav = (
     <nav aria-label="Workspace" className="flex flex-col gap-0.5 p-3">
-      {MAIN.filter((n) => !n.managers || isManager).map(({ to, label, icon: Icon, end }) => (
+      {MAIN.filter((n) => (!n.managers || isManager) && (!n.leads || isLead) && (!n.floor || isLead || role === "waiter") && (!n.kitchen || isLead || role === "chef")).map(({ to, label, icon: Icon, end }) => (
         <NavLink key={to} to={to} end={end}
           className={({ isActive }) => cn("group flex h-10 items-center gap-3 rounded-md px-3 text-[13.5px] font-semibold transition",
             isActive ? "bg-brand text-brand-ink" : "text-ink-2 hover:bg-surface-3 hover:text-ink")}>
