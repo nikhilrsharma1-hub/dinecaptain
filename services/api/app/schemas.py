@@ -427,7 +427,7 @@ class SandboxOutcomeIn(In):
 
 
 class AskIn(In):
-    question: Literal["attention", "sales", "waiting", "kitchen", "team"]
+    question: Literal["attention", "sales", "waiting", "kitchen", "team", "bookings", "duty", "incidents"]
 
 
 # ---------- phase 5: cameras ----------
@@ -930,3 +930,15 @@ class PublicBookingIn(In):
 
 class OnlineBookingIn(In):
     enabled: bool
+
+
+class IncidentIn(In):
+    kind: Literal["complaint", "safety", "equipment", "staff", "hygiene", "other"]
+    severity: Literal["low", "normal", "high"] = "normal"
+    title: str = Field(min_length=3, max_length=120)
+    details: str = Field(default="", max_length=2000)
+    table_id: uuid.UUID | None = None
+
+
+class IncidentResolveIn(In):
+    resolution: str = Field(min_length=3, max_length=1000)

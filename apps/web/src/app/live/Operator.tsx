@@ -15,6 +15,9 @@ const QUESTIONS = [
   { id: "kitchen", label: "How is the kitchen?" },
   { id: "sales", label: "How are sales today?" },
   { id: "team", label: "Who is handling what?" },
+  { id: "bookings", label: "Who is booked today?" },
+  { id: "duty", label: "Who is on duty?" },
+  { id: "incidents", label: "Any open incidents?" },
 ] as const;
 const LEVEL: Record<Level, { icon: typeof CircleAlert; cls: string; label: string }> = {
   critical: { icon: AlertTriangle, cls: "bg-crit text-ink-inverse", label: "Urgent" },

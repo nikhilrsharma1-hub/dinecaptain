@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Armchair, BarChart3, BookOpen, Building2, CalendarClock, Cctv, ChefHat, ChevronsUpDown, Contact, Gift, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, ShoppingBag, Smartphone, Sparkles, Sun, TrendingUp, Users, Wallet, X } from "lucide-react";
+import { AlertOctagon, Armchair, BarChart3, BookOpen, Building2, CalendarClock, Cctv, ChefHat, ChevronsUpDown, Contact, Gift, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, ShoppingBag, Smartphone, Sparkles, Sun, TrendingUp, Users, Wallet, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { BranchSwitcher } from "./Branches";
 import { Avatar, Logo } from "@/ui";
@@ -24,6 +24,7 @@ const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; mana
   { to: "/app/menu", label: "Menu", icon: BookOpen },
   { to: "/app/inventory", label: "Inventory", icon: ReceiptText, stock: true },
   { to: "/app/cameras", label: "Cameras", icon: Cctv, leads: true },
+  { to: "/app/incidents", label: "Incidents", icon: AlertOctagon },
   { to: "/app/customers", label: "Customers", icon: Contact, managers: true },
   { to: "/app/offers", label: "Offers", icon: Gift, managers: true },
   { to: "/app/growth", label: "Growth", icon: TrendingUp, managers: true },

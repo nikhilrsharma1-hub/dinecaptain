@@ -244,3 +244,99 @@ async def daily(day: date | None = None, p: Principal = Depends(current_principa
             "tasks": tasks.n, "avg_ack_seconds": round(tasks.ack) if tasks.ack is not None else None, "escalated": tasks.escalated,
             "top_dishes": [dict(x) for x in top], "by_hour": [{"hour": h.h, "amount_paise": h.amount} for h in hours],
         } | t  # fmt: skip
+
+
+@router.get("/reports/range")
+async def range_report(start: date, end: date, p: Principal = Depends(current_principal)):
+    """A period (up to 92 days) from records only: sales, turns, service speed, kitchen timing, and each branch side by side.
+
+    In "all branches" view the totals cover every branch; with a branch chosen, only that one.
+    """
+    tid = p.require_role(*MANAGERS)
+    if end < start or (end - start).days > 92:
+        raise ApiError(
+            422, "validation_error", "Choose up to 92 days.", {"end": "The end must be on or after the start, at most 92 days later."}
+        )
+    async with tx(tid, p.user_id) as conn:
+        tz = (await conn.execute(text("select timezone from outlets where archived_at is null order by created_at limit 1"))).scalar_one()
+        span = (
+            await conn.execute(
+                text("select (cast(:s as date)::timestamp at time zone :tz) a, ((cast(:e as date) + 1)::timestamp at time zone :tz) b"),
+                {"s": start, "e": end, "tz": tz},
+            )
+        ).one()
+        q = {"a": span.a, "b": span.b}
+
+        async def one(sql: str):
+            return (await conn.execute(text(sql), q)).one()
+
+        sales = await one(
+            "select count(*)::int bills, coalesce(sum(total_paise), 0)::bigint total, coalesce(sum(discount_paise), 0)::bigint discounts, "
+            "coalesce(sum(tax_paise), 0)::bigint tax from bills where status <> 'void' and issued_at >= :a and issued_at < :b"
+        )
+        visits = await one(
+            "select count(*)::int n, count(*) filter (where kind = 'takeaway')::int takeaway, "
+            "percentile_cont(0.5) within group (order by extract(epoch from closed_at - opened_at)) filter (where closed_at is not null and kind = 'dine_in') dine_secs "
+            "from dining_sessions where opened_at >= :a and opened_at < :b"
+        )
+        tables = (await conn.execute(text("select count(*) from dining_tables where archived_at is null and active"))).scalar_one()
+        days = (end - start).days + 1
+        service = (
+            (
+                await conn.execute(
+                    text(
+                        "select kind, count(*)::int n, percentile_cont(0.5) within group (order by extract(epoch from acked_at - created_at)) "
+                        "filter (where acked_at is not null) ack_secs, count(*) filter (where escalation_level >= 2)::int escalated "
+                        "from tasks where created_at >= :a and created_at < :b and kind <> 'clean' group by kind order by n desc"
+                    ),
+                    q,
+                )
+            )
+            .mappings()
+            .all()
+        )
+        kitchen = await one(
+            "select count(*)::int dishes, percentile_cont(0.5) within group (order by extract(epoch from ready_at - queued_at)) cook_secs, "
+            "count(*) filter (where ready_at - queued_at > make_interval(mins => prep_minutes))::int late, "
+            "percentile_cont(0.5) within group (order by extract(epoch from served_at - ready_at)) filter (where served_at is not null) wait_secs "
+            "from order_items where ready_at >= :a and ready_at < :b"
+        )
+        cancelled = (await one("select count(*)::int n from order_items where cancelled_at >= :a and cancelled_at < :b")).n
+        bookings = await one(
+            "select count(*) filter (where kind = 'booking')::int bookings, count(*) filter (where kind = 'booking' and status = 'no_show')::int no_shows, "
+            "count(*) filter (where kind = 'waitlist')::int walkins, count(*) filter (where source = 'online')::int online "
+            "from reservations where coalesce(starts_at, created_at) >= :a and coalesce(starts_at, created_at) < :b"
+        )
+        by_day = (
+            await conn.execute(
+                text(
+                    "select (issued_at at time zone :tz)::date d, count(*)::int bills, sum(total_paise)::bigint total from bills "
+                    "where status <> 'void' and issued_at >= :a and issued_at < :b group by 1 order by 1"
+                ),
+                q | {"tz": tz},
+            )
+        ).all()
+        scoped = (await conn.execute(text("select app.outlet_id()"))).scalar()
+        branches = [] if scoped else (
+            await conn.execute(
+                text(
+                    "select o.name, count(b.id)::int bills, coalesce(sum(b.total_paise), 0)::bigint total from outlets o "
+                    "left join bills b on b.outlet_id = o.id and b.status <> 'void' and b.issued_at >= :a and b.issued_at < :b "
+                    "where o.archived_at is null group by o.id, o.name, o.created_at order by o.created_at"
+                ),
+                q,
+            )
+        ).mappings().all()  # fmt: skip
+    r = lambda x: round(x) if x is not None else None  # noqa: E731
+    return {
+        "start": start, "end": end, "timezone": tz, "days": days,
+        "sales": {"bills": sales.bills, "total_paise": sales.total, "average_bill_paise": sales.total // sales.bills if sales.bills else 0,
+                  "discounts_paise": sales.discounts, "tax_paise": sales.tax, "per_day": [{"day": x.d, "bills": x.bills, "total_paise": x.total} for x in by_day]},
+        "tables": {"visits": visits.n, "takeaway": visits.takeaway, "tables": tables,
+                   "turns_per_table_per_day": round((visits.n - visits.takeaway) / tables / days, 2) if tables else None, "median_dining_secs": r(visits.dine_secs)},
+        "service": [{"kind": s["kind"], "calls": s["n"], "median_response_secs": r(s["ack_secs"]), "escalated": s["escalated"]} for s in service],
+        "kitchen": {"dishes": kitchen.dishes, "median_cook_secs": r(kitchen.cook_secs), "late": kitchen.late,
+                    "late_share": round(kitchen.late / kitchen.dishes, 3) if kitchen.dishes else None, "median_wait_to_serve_secs": r(kitchen.wait_secs), "cancelled": cancelled},
+        "bookings": dict(bookings._mapping),
+        "branches": [dict(b) for b in branches] if len(branches) > 1 else [],
+    }  # fmt: skip

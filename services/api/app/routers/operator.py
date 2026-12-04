@@ -5,6 +5,7 @@ It never claims something was done unless a person confirmed it in the app.
 """
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
@@ -540,6 +541,9 @@ async def ask(body: AskIn, p: Principal = Depends(current_principal)):
         lines = waiting_lines(f) or [line("normal", "No table is waiting for anything.", "Floor tasks", "/app/live")]
     elif q == "kitchen":
         lines = kitchen_lines(f) or [line("normal", "The kitchen has no open tickets.", "Kitchen display", "/kds")]
+    elif q in ("bookings", "duty", "incidents"):
+        async with tx(tid, p.user_id) as conn:
+            lines = await extra_lines(conn, q)
     else:
         by: dict[str, list] = {}
         for t in f["tasks"]:
@@ -554,3 +558,67 @@ async def ask(body: AskIn, p: Principal = Depends(current_principal)):
             for who, ts in by.items()
         ] or [line("normal", "Nobody has an open task.", "Floor tasks", "/app/live")]
     return {"question": q, "lines": lines, "generated_at": datetime.now(UTC)}
+
+
+async def extra_lines(conn, q: str) -> list[dict]:
+    """Bookings and the waiting list today, who is on duty, open incidents: each from its own records."""
+    if q == "bookings":
+        tz = (await conn.execute(text("select timezone from outlets where archived_at is null order by created_at limit 1"))).scalar_one()
+        rows = (
+            await conn.execute(
+                text(
+                    "select name, party_size, starts_at, status from reservations where kind = 'booking' and status = 'booked' "
+                    "and (starts_at at time zone :tz)::date = (now() at time zone :tz)::date and starts_at > now() - interval '1 hour' order by starts_at limit 8"
+                ),
+                {"tz": tz},
+            )
+        ).all()
+        waiting = (
+            await conn.execute(
+                text("select count(*), coalesce(sum(party_size), 0) from reservations where status in ('waiting', 'notified')")
+            )
+        ).one()
+        out = [
+            line(
+                "normal",
+                f"{r.name}, {_n(r.party_size, 'guest')} at {r.starts_at.astimezone(ZoneInfo(tz)).strftime('%I:%M %p').lstrip('0')}.",
+                "Reception",
+                "/app/reception",
+            )
+            for r in rows
+        ]
+        out = out or [line("normal", "No more bookings today.", "Reception", "/app/reception")]
+        if waiting[0]:
+            out.insert(
+                0,
+                line(
+                    "attention",
+                    f"{_n(waiting[0], 'party', 'parties')} ({_n(waiting[1], 'guest')}) waiting at the door.",
+                    "Reception",
+                    "/app/reception",
+                ),
+            )
+        return out
+    if q == "duty":
+        rows = (
+            await conn.execute(
+                text(
+                    "select coalesce(p.full_name, '') name, m.role, m.availability from tenant_memberships m left join profiles p on p.user_id = m.user_id "
+                    "where m.status = 'active' and m.role <> 'owner' order by m.availability, m.role"
+                )
+            )
+        ).all()
+        label = {"on_duty": "on duty", "on_break": "on a break", "off": "off"}
+        groups: dict[str, list[str]] = {}
+        for r in rows:
+            groups.setdefault(r.availability, []).append(r.name or r.role)
+        return [
+            line("normal" if k == "on_duty" else "attention", f"{label[k].capitalize()}: {', '.join(v)}.", "Staff", "/app/staff")
+            for k, v in groups.items()
+        ] or [line("normal", "No staff have joined yet.", "Staff", "/app/staff")]
+    rows = (
+        await conn.execute(text("select title, severity, created_at from incidents where status = 'open' order by created_at desc limit 8"))
+    ).all()
+    return [
+        line("critical" if r.severity == "high" else "attention", f"Open incident: {r.title}.", "Incidents", "/app/incidents") for r in rows
+    ] or [line("normal", "No open incidents.", "Incidents", "/app/incidents")]

@@ -21,6 +21,7 @@ import { CustomersPage, TakeawayQueuePage } from "./routes/Growth";
 import { Reception } from "./routes/Reception";
 import { AdminPage } from "./routes/Admin";
 import { ReservePage } from "./routes/Reserve";
+import { Incidents } from "./routes/Incidents";
 import { OffersPage } from "./routes/Offers";
 import { GrowthHubPage } from "./routes/GrowthHub";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
@@ -83,7 +84,7 @@ function useCanonicalHost() {
 }
 
 const LEADS = ["owner", "manager", "captain"];
-const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"], stock: ["owner", "manager", "chef"], takeaway: [...LEADS, "waiter", "cashier", "chef"], reception: [...LEADS, "waiter", "cashier"] };
+const ROLES = { floor: [...LEADS, "waiter", "cleaner", "cashier"], kitchen: [...LEADS, "chef"], leads: LEADS, desk: [...LEADS, "cashier"], stock: ["owner", "manager", "chef"], takeaway: [...LEADS, "waiter", "cashier", "chef"], reception: [...LEADS, "waiter", "cashier"], incidents: [...LEADS, "waiter", "cashier", "cleaner", "chef"] };
 
 function RequireWorkspace({ managers, only, children }: { managers?: boolean; only?: keyof typeof ROLES; children?: ReactNode }) {
   const me = useSession((s) => s.me);
@@ -166,6 +167,7 @@ const router = createBrowserRouter([
           { path: "inventory", element: <RequireWorkspace only="stock"><Inventory /></RequireWorkspace> },
           { path: "takeaway", element: <RequireWorkspace only="takeaway"><TakeawayQueuePage /></RequireWorkspace> },
           { path: "reception", element: <RequireWorkspace only="reception"><Reception /></RequireWorkspace> },
+          { path: "incidents", element: <RequireWorkspace only="incidents"><Incidents /></RequireWorkspace> },
         ],
       },
       { path: "staff", element: <RequireWorkspace only="floor"><WaiterApp /></RequireWorkspace> },
