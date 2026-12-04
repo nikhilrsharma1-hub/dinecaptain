@@ -260,7 +260,14 @@ class Pipeline:
                 continue
             for tr in seated:
                 n = len(tr.hands)
-                if n < s.hand_min_samples or tr.hands[-1][0] - tr.hands[0][0] < s.hand_window * 0.8:
+                if n < 2:
+                    continue
+                span = tr.hands[-1][0] - tr.hands[0][0]
+                # Need about `hand_window` seconds of looks: five at video rates, fewer when pictures come slower
+                # (a connector sending three a second gives about seven; one a second, three).
+                rate = (n - 1) / span if span > 0 else 0.0
+                need = max(3, min(s.hand_min_samples, round(s.hand_window * rate) + 1))
+                if n < need or span < s.hand_window * 0.8:
                     continue
                 ups = [c for _, r, c in tr.hands if r]
                 frac = len(ups) / n
@@ -278,8 +285,8 @@ class Pipeline:
 class FrameHealth:
     """Is the picture alive? Dark and frozen feeds look 'connected' to a naive check."""
 
-    def __init__(self, dark_after: float = 5.0, frozen_after: float = 60.0):
-        self.dark_after, self.frozen_after = dark_after, frozen_after
+    def __init__(self, dark_after: float = 5.0, frozen_after: float = 60.0, min_fps: float = 2.0):
+        self.dark_after, self.frozen_after, self.min_fps = dark_after, frozen_after, min_fps
         self.last = None
         self.dark_since: float | None = None
         self.same_since: float | None = None
@@ -310,6 +317,6 @@ class FrameHealth:
             return "dark", "The picture is black. The lens may be covered or the lights are off."
         if self.same_since is not None and t - self.same_since >= self.frozen_after:
             return "frozen", "The picture hasn't changed at all. The camera or recorder may be stuck."
-        if self.fps < 2:
+        if self.fps < self.min_fps:
             return "degraded", f"Only {self.fps:.1f} pictures a second are arriving."
         return "ok", ""

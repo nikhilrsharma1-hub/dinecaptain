@@ -178,7 +178,7 @@ async def connector_config(c: Connector = Depends(current_connector)):
             (
                 await conn.execute(
                     text(
-                        "select id, name, stream_enc from cameras where connector_id = :c and archived_at is null and enabled order by created_at"
+                        "select id, name, stream_enc, modules from cameras where connector_id = :c and archived_at is null and enabled order by created_at"
                     ),
                     {"c": c.id},
                 )
@@ -192,8 +192,10 @@ async def connector_config(c: Connector = Depends(current_connector)):
         if local is None:
             continue
         path = path_for(cam["id"])
+        # Pictures a second in picture mode: raised hands need a few looks within two seconds; seated guests need one a second.
+        fps = 3 if "raised_hand" in (cam["modules"] or []) else 1
         out.append({"id": cam["id"], "name": cam["name"], "local_url": local, "publish_url": f"{s.media_publish_url}/{path}" if s.media_publish_url else None,
-                    "publish_user": "connector", "publish_token": sign(path, "publish", PUBLISH_TTL)})  # fmt: skip
+                    "publish_user": "connector", "publish_token": sign(path, "publish", PUBLISH_TTL), "fps": fps})  # fmt: skip
     return {"cameras": out, "poll_seconds": 60, "publish_ready": bool(s.media_publish_url)}
 
 

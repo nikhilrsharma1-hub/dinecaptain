@@ -92,7 +92,7 @@ class Source:
                     self.last_stamp = got[1]
                     self.n += 1
                     return Frame(image, time.time(), self.n - 1)
-            time.sleep(0.4)
+            time.sleep(0.2)
         raise SourceError("No new picture from the site connector. Check it is running at the restaurant.")
 
     def read(self) -> Frame:

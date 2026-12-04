@@ -58,7 +58,8 @@ class Camera:
     def __init__(self, cfg: dict, fixtures: Path | None, picture=None):
         self.id, self.name, self.url = cfg["id"], cfg["name"], cfg["stream_url"]
         self.source = Source(cfg["source_kind"], cfg["stream_url"], cfg["network"], fixtures, picture=picture)
-        self.health = FrameHealth()
+        # Connector pictures come about once a second by design; only well below that is "slow".
+        self.health = FrameHealth(min_fps=0.4 if cfg["source_kind"] == "picture" else 2.0)
         self.latest: Frame | None = None
         self.analysed_at = 0.0
         self.size = (None, None)

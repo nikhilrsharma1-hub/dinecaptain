@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlsplit, urlunsplit
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dcconnector.token")
 PICTURE_FPS = 1
 log = logging.getLogger("dcconnector")
@@ -85,13 +85,18 @@ class Pictures:
         self.thread.start()
 
     def update(self, cam: dict) -> None:
+        changed = cam.get("fps", PICTURE_FPS) != self.cam.get("fps", PICTURE_FPS) or cam["local_url"] != self.cam["local_url"]
         self.cam = cam
+        if changed and self.proc and self.proc.poll() is None:
+            self.proc.terminate()  # restart with the new rate or address
+            self.wait = 0.5
 
     def run(self) -> None:
         while not self.stop.is_set():
             cam = self.cam
+            fps = min(max(int(cam.get("fps", PICTURE_FPS)), 1), 5)
             cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", cam["local_url"],
-                   "-vf", f"fps={PICTURE_FPS},scale='min(1280,iw)':-2", "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]  # fmt: skip
+                   "-vf", f"fps={fps},scale='min(1280,iw)':-2", "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]  # fmt: skip
             self.started, err = time.time(), ""
             try:
                 self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # noqa: S603 - fixed program

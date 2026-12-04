@@ -99,3 +99,16 @@ def test_scripted_scenes_meet_the_bar():
     assert r.hands >= 20
     assert r.precision >= 0.95 and r.recall >= 0.65, (r.precision, r.recall, r.false, r.hands)
     assert r.occ_right / r.occ_samples >= 0.97
+
+
+def test_raised_hand_at_connector_picture_rates():
+    """Connector cameras send three pictures a second when watching for hands (one otherwise); the rule adapts."""
+
+    def hands(fps, acts, seconds=40):
+        scene = Scene([zone_for("T01")], [Guest("T01", 0.2, 0.33, -1, 99, acts)], [], seconds)
+        return [o for o in play(scene, seconds, fps=fps) if o.kind == "raised_hand"]
+
+    assert len(hands(3, [(15.0, 17.5, "raise")])) == 1  # a 2.5 s raise is caught at three pictures a second
+    assert len(hands(1, [(15.0, 21.0, "raise")])) == 1  # a held raise is still caught at one a second
+    assert hands(3, [(15.0, 15.6, "raise")]) == []  # a flick of the hand is not a call
+    assert hands(3, [(10.0, 10.8, "wave_short"), (14.0, 18.0, "stretch"), (22.0, 27.0, "drink"), (30.0, 38.0, "phone")]) == []

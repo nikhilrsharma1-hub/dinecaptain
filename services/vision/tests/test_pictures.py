@@ -42,3 +42,15 @@ def test_picture_source_reports_a_silent_connector(monkeypatch):
     src.open()
     with pytest.raises(SourceError, match="site connector"):
         src.read()
+
+
+def test_one_picture_a_second_is_healthy_for_connector_cameras():
+    import numpy as np
+
+    from dcvision.core import FrameHealth
+
+    h = FrameHealth(min_fps=0.4)
+    for t in range(6):
+        h.update(np.full((9, 16), 100 + t, np.uint8), float(t))
+    assert h.status(5.5) == ("ok", "")
+    assert FrameHealth().min_fps == 2.0
