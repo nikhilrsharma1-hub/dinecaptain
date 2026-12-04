@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from pydantic import Field
 from sqlalchemy import text
 
+from .. import health
 from ..audit import audit
 from ..config import get_settings
 from ..db import tx
@@ -59,3 +60,9 @@ async def set_status(tenant_id: uuid.UUID, body: StatusIn, p: Principal = Depend
         await audit(conn, tenant_id, p.user_id, f"platform.{body.status}", str(tenant_id), {"reason": body.reason, "by": p.email})
     async with tx(None, p.user_id) as conn:
         return await _list(conn)
+
+
+@router.get("/health")
+async def server_health(p: Principal = Depends(require_admin)):
+    snap = await health.snapshot()
+    return snap | {"problems": list(health.problems(snap).values())}

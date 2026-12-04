@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from . import live, mail, messaging
+from . import health, live, mail, messaging
 from . import push as webpush
 from .config import get_settings
 from .db import dispose, tx
@@ -73,6 +73,11 @@ async def scheduler(stop: asyncio.Event) -> None:
         except Exception as e:  # noqa: BLE001 - push is a convenience; never let it stop escalations
             log.warning("push_tick_failed", error=type(e).__name__)
         tick += 1
+        if tick % 120 == 30:  # about every 10 minutes: disk and load
+            try:
+                await health.check()
+            except Exception as e:  # noqa: BLE001
+                log.warning("health_tick_failed", error=type(e).__name__)
         if tick % 12 == 6:  # about once a minute: WhatsApp campaigns, automations and sending
             try:
                 await messaging.tick()
