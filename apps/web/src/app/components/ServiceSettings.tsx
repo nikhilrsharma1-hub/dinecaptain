@@ -52,7 +52,7 @@ export function OpeningHours({ outlets, onSaved }: { outlets: Outlet[]; onSaved:
   if (!outlet) return null;
   return (
     <Panel title="Opening hours" sub="Shown on your menu and takeaway pages.">
-      {outlets.length > 1 && <Select aria-label="Branch" value={id} onChange={(e) => setId(e.target.value)} className="mb-4 max-w-xs">{outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>}
+      {outlets.length > 1 && <Select aria-label="Branch for opening hours" value={id} onChange={(e) => setId(e.target.value)} className="mb-4 max-w-xs">{outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>}
       {!outlet.hours && <Alert tone="info" className="mb-3" title="Not set yet">These are suggested hours. Change them and save.</Alert>}
       <ul className="grid gap-2">
         {DAYS.map(([d, label]) => {

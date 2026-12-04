@@ -27,7 +27,9 @@ const STATUS: Record<Reservation["status"], { label: string; tone: "ok" | "warn"
 };
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 const shift = (day: string, n: number) => { const d = new Date(`${day}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-const todayIso = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+/** Today in the restaurant's own time zone (not the device's), so bookings near midnight land on the right day. */
+let restaurantTz = "Asia/Kolkata";
+const todayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: restaurantTz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 /** wa.me link the host opens on their own phone: nothing is sent by DineCaptain. */
 const whatsapp = (phone: string, text: string) => `https://wa.me/${phone.replace(/^\+/, "")}?text=${encodeURIComponent(text)}`;
 
@@ -39,6 +41,7 @@ export function Reception() {
   const [busy, setBusy] = useState<string | null>(null);
   const d = live.data;
   if (!d) return <Page title="Reception"><Loading error={live.error} /></Page>;
+  restaurantTz = d.timezone || restaurantTz;
 
   const act = async (r: Reservation, init: { path?: string; method?: string; body: unknown }, done: string) => {
     setBusy(r.id);
@@ -57,7 +60,7 @@ export function Reception() {
         <Button variant="secondary" icon={<UserPlus size={16} aria-hidden />} onClick={() => setDialog("waitlist")}>Add to waiting list</Button>
         <Button icon={<CalendarPlus size={16} aria-hidden />} onClick={() => setDialog("booking")}>New booking</Button>
       </div>}>
-      <div className="mb-5 flex items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" aria-label="Previous day" onClick={() => setDay(shift(day, -1))}><ChevronLeft size={16} /></Button>
         <Input type="date" aria-label="Day" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="!w-auto" />
         <Button variant="secondary" size="sm" aria-label="Next day" onClick={() => setDay(shift(day, 1))}><ChevronRight size={16} /></Button>
