@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Bell, BellRing, Brush, Cctv, Check, ChefHat, Droplets, Hand, LayoutGrid, LogOut, MessageSquare, Mic, Plus, Receipt, Search, Smartphone, Users, Utensils, Volume2, VolumeX, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { tr } from "@/lib/i18n";
 import { fmt } from "@/lib/money";
 import { mmss } from "@/lib/time";
 import { Alert, Avatar, Button, Spinner } from "@/ui";
@@ -99,7 +100,7 @@ export function WaiterApp() {
                 try { await api("/staff/availability", { method: "PUT", body: { availability: e.target.value } }); void live.reload(); toast(e.target.value === "on_duty" ? "You're on duty" : e.target.value === "on_break" ? "On a break: new calls go to your backup" : "You're off: no new calls"); }
                 catch { toast("Couldn't change that. Try again.", "crit"); }
               }}>
-              <option className="text-ink" value="on_duty">On duty</option><option className="text-ink" value="on_break">On break</option><option className="text-ink" value="off">Off</option>
+              <option className="text-ink" value="on_duty">{tr("On duty")}</option><option className="text-ink" value="on_break">{tr("On break")}</option><option className="text-ink" value="off">{tr("Off")}</option>
             </select>
             <button onClick={() => { const v = !sound; setSound(v); try { localStorage.setItem("dc-sound", v ? "on" : "off"); } catch { /* ignore */ } if (v) chime(); }}
               aria-pressed={sound} aria-label="Sound alerts" title="Sound alerts" className="grid h-10 w-10 place-items-center rounded-full bg-white/15">
@@ -108,27 +109,27 @@ export function WaiterApp() {
             <button onClick={() => void logout()} aria-label="Sign out" title="Sign out" className="grid h-10 w-10 place-items-center rounded-full bg-white/15"><LogOut size={18} aria-hidden /></button>
           </header>
           <dl className="grid grid-cols-3 border-t border-white/15 text-center text-xs">
-            <div className="py-2.5"><dd className="tnum text-lg font-extrabold">{fresh.length}</dd><dt className="font-medium">New</dt></div>
-            <div className="py-2.5"><dd className="tnum text-lg font-extrabold">{mine.length}</dd><dt className="font-medium">In progress</dt></div>
-            <div className="py-2.5"><dd className="tnum text-lg font-extrabold">{board.tables.filter((t) => t.session).length}</dd><dt className="font-medium">Tables seated</dt></div>
+            <div className="py-2.5"><dd className="tnum text-lg font-extrabold">{fresh.length}</dd><dt className="font-medium">{tr("New")}</dt></div>
+            <div className="py-2.5"><dd className="tnum text-lg font-extrabold">{mine.length}</dd><dt className="font-medium">{tr("In progress")}</dt></div>
+            <div className="py-2.5"><dd className="tnum text-lg font-extrabold">{board.tables.filter((t) => t.session).length}</dd><dt className="font-medium">{tr("Tables seated")}</dt></div>
           </dl>
         </div>
 
         <main className="min-h-0 flex-1 pb-24">
           {tab === "tasks" && (
             <div className="space-y-3 p-4">
-              <h1 className="sr-only">Tasks</h1>
+              <h1 className="sr-only">{tr("Tasks")}</h1>
               {board.tasks.length === 0 && (
                 <div className="mt-12 text-center">
                   <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-ok-soft text-ok"><Check size={30} aria-hidden /></span>
-                  <p className="mt-4 text-lg font-bold">All clear</p>
+                  <p className="mt-4 text-lg font-bold">{tr("All clear")}</p>
                   <p className="mx-auto mt-1 max-w-[280px] text-sm text-ink-2">Table calls and food ready to serve appear here the moment they happen.</p>
                 </div>
               )}
               {[...fresh, ...mine].map((t) => <TaskCard key={t.id} t={t} age={live.age(t.created_at)} onAck={() => void act(`/ops/tasks/${t.id}/ack`)} onDone={() => void act(`/ops/tasks/${t.id}/done`, "Done")} board={board} />)}
-              {others.length > 0 && <h2 className="pt-2 text-xs font-bold uppercase tracking-wide text-ink-2">Being handled by the team</h2>}
+              {others.length > 0 && <h2 className="pt-2 text-xs font-bold uppercase tracking-wide text-ink-2">{tr("Being handled by the team")}</h2>}
               {others.map((t) => <TaskCard key={t.id} t={t} age={live.age(t.created_at)} onAck={() => undefined} onDone={() => void act(`/ops/tasks/${t.id}/done`, "Done")} board={board} />)}
-              {lead && <p className="pt-2 text-center text-sm"><Link to="/app" className="font-semibold text-brand underline-offset-2 hover:underline">Open the management view</Link></p>}
+              {lead && <p className="pt-2 text-center text-sm"><Link to="/app" className="font-semibold text-brand underline-offset-2 hover:underline">{tr("Open the management view")}</Link></p>}
             </div>
           )}
           {tab === "tables" && <Tables board={board} onOpen={setDetail} />}
@@ -139,7 +140,7 @@ export function WaiterApp() {
           {TABS.map(([id, label, Icon, n]) => (
             <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}
               className={cn("relative flex min-h-12 flex-col items-center justify-center gap-0.5 text-xs font-semibold", tab === id ? "text-brand" : "text-ink-2")}>
-              <Icon size={22} strokeWidth={tab === id ? 2.4 : 2} aria-hidden />{label}
+              <Icon size={22} strokeWidth={tab === id ? 2.4 : 2} aria-hidden />{tr(label)}
               {n > 0 && <span className="tnum absolute left-1/2 top-0 ml-2 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-crit px-1 text-2xs font-bold text-ink-inverse">{n}<span className="sr-only"> new</span></span>}
             </button>
           ))}
@@ -170,16 +171,16 @@ function TaskCard({ t, age, onAck, onDone, board }: { t: LiveTask; age: number; 
   const next = ESCALATE[t.escalation_level];
   const pct = next ? Math.min(1, age / next) : 1;
   return (
-    <article aria-label={`${TASK_LABEL[t.kind]}, table ${t.table_label}`}
+    <article aria-label={`${tr(TASK_LABEL[t.kind])}, table ${t.table_label}`}
       className={cn("animate-slide-up overflow-hidden rounded-2xl border bg-surface", urgent ? "border-crit/60 shadow-[0_0_0_3px_hsl(var(--crit)/0.12)]" : fresh ? "border-warn/60" : "")}>
       <div className="flex items-start gap-3 p-4">
         <div className={cn("grid h-14 min-w-14 shrink-0 place-items-center rounded-2xl px-2", urgent ? "bg-crit text-ink-inverse" : fresh ? "bg-warn-soft text-ink" : "bg-surface-3 text-ink")}>
-          <span className="text-center"><span className="block text-2xs font-bold leading-none">Table</span><span className="tnum block text-xl font-extrabold leading-tight">{t.table_label}</span></span>
+          <span className="text-center"><span className="block text-2xs font-bold leading-none">{tr("Table")}</span><span className="tnum block text-xl font-extrabold leading-tight">{t.table_label}</span></span>
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="flex items-center gap-1.5 text-md font-bold"><Icon size={17} className={urgent ? "text-crit" : "text-ink-2"} aria-hidden />{TASK_LABEL[t.kind]}</h3>
+          <h3 className="flex items-center gap-1.5 text-md font-bold"><Icon size={17} className={urgent ? "text-crit" : "text-ink-2"} aria-hidden />{tr(TASK_LABEL[t.kind])}</h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm text-ink-2">
-            {t.source === "camera" ? <><Cctv size={13} aria-hidden /> Camera{t.confidence !== null && `, ${Math.round(t.confidence * 100)}% sure`}</> : t.source === "guest" ? <><Smartphone size={13} aria-hidden /> Guest phone</> : t.source === "kitchen" ? <><ChefHat size={13} aria-hidden /> Kitchen</> : <>Floor</>}
+            {t.source === "camera" ? <><Cctv size={13} aria-hidden /> Camera{t.confidence !== null && `, ${Math.round(t.confidence * 100)}% sure`}</> : t.source === "guest" ? <><Smartphone size={13} aria-hidden /> Guest phone</> : t.source === "kitchen" ? <><ChefHat size={13} aria-hidden /> Kitchen</> : <>{tr("Floor")}</>}
             {t.escalation_level >= 2 && fresh && <span className="font-semibold text-crit">· escalated</span>}
             {!fresh && <span className="font-semibold text-ink">· {t.mine ? "you're on it" : `${t.acked_by_name || "A teammate"} is on it`}</span>}
           </p>
@@ -199,12 +200,12 @@ function TaskCard({ t, age, onAck, onDone, board }: { t: LiveTask; age: number; 
       {fresh && (
         <div className="mx-4 mb-3">
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden><div className={cn("h-full rounded-full transition-[width] duration-1000 ease-linear", t.escalation_level >= 1 ? "bg-crit" : "bg-warn")} style={{ width: `${pct * 100}%` }} /></div>
-          <p className="mt-1 text-xs text-ink-2">{next && age < next ? `${NEXT_STEP[t.escalation_level]} ${mmss(next - age)}` : t.escalation_level >= 3 ? "Escalated to the captain" : "Escalating now"}</p>
+          <p className="mt-1 text-xs text-ink-2">{next && age < next ? `${tr(NEXT_STEP[t.escalation_level])} ${mmss(next - age)}` : t.escalation_level >= 3 ? "Escalated to the captain" : "Escalating now"}</p>
         </div>
       )}
       <div className="border-t p-3">
-        {fresh ? <Button block size="lg" variant={urgent ? "danger" : "primary"} onClick={onAck}>I'm on it</Button>
-          : <Button block size="lg" variant="success" icon={<Check size={18} aria-hidden />} onClick={onDone}>{DONE_LABEL[t.kind]}</Button>}
+        {fresh ? <Button block size="lg" variant={urgent ? "danger" : "primary"} onClick={onAck}>{tr("I'm on it")}</Button>
+          : <Button block size="lg" variant="success" icon={<Check size={18} aria-hidden />} onClick={onDone}>{tr(DONE_LABEL[t.kind])}</Button>}
       </div>
     </article>
   );
@@ -217,7 +218,7 @@ const STATE_CARD: Record<BoardTable["state"], string> = {
 function Tables({ board, onOpen }: { board: Board; onOpen: (id: string) => void }) {
   return (
     <div className="p-4">
-      <h1 className="sr-only">Tables</h1>
+      <h1 className="sr-only">{tr("Tables")}</h1>
       {board.sections.map((s) => {
         const tables = board.tables.filter((t) => t.section_id === s.id);
         if (!tables.length) return null;
@@ -228,7 +229,7 @@ function Tables({ board, onOpen }: { board: Board; onOpen: (id: string) => void 
               {tables.map((t) => (
                 <button key={t.id} onClick={() => onOpen(t.id)} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.98]", STATE_CARD[t.state])}>
                   <span className="flex items-baseline justify-between"><span className="text-xl font-extrabold">{t.label}</span><span className="tnum text-sm text-ink-2">{t.seats} seats</span></span>
-                  <span className="mt-2 flex items-center gap-1.5 text-sm font-bold text-ink">{t.state === "attention" && <BellRing size={14} className="text-crit" aria-hidden />}{STATE_LABEL[t.state]}</span>
+                  <span className="mt-2 flex items-center gap-1.5 text-sm font-bold text-ink">{t.state === "attention" && <BellRing size={14} className="text-crit" aria-hidden />}{tr(STATE_LABEL[t.state])}</span>
                   <span className="tnum mt-1 block text-sm text-ink-2">{t.session ? fmt(t.session.bill.total_paise) : " "}</span>
                 </button>
               ))}
@@ -260,11 +261,11 @@ export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, on
   return (
     <Dialog open onClose={onClose} title={`Table ${table.label}`}
       footer={<div className="flex w-full flex-wrap gap-3">
-        {lead && s && <Button variant="secondary" size="lg" onClick={() => void onClose2(table)}>Close table</Button>}
-        {canOrder && !s && <Button variant="secondary" size="lg" onClick={() => onSeat(table.id)}>Seat guests</Button>}
-        {canOrder && onOrder && <Button size="lg" className="flex-1" icon={<Plus size={18} aria-hidden />} onClick={() => onOrder(table.id)}>Take order</Button>}
+        {lead && s && <Button variant="secondary" size="lg" onClick={() => void onClose2(table)}>{tr("Close table")}</Button>}
+        {canOrder && !s && <Button variant="secondary" size="lg" onClick={() => onSeat(table.id)}>{tr("Seat guests")}</Button>}
+        {canOrder && onOrder && <Button size="lg" className="flex-1" icon={<Plus size={18} aria-hidden />} onClick={() => onOrder(table.id)}>{tr("Take order")}</Button>}
       </div>}>
-      <p className="text-md font-semibold">{STATE_LABEL[table.state]} <span className="font-normal text-ink-2">· {table.seats} seats</span></p>
+      <p className="text-md font-semibold">{tr(STATE_LABEL[table.state])} <span className="font-normal text-ink-2">· {table.seats} seats</span></p>
       {table.vision && (
         <p className={cn("mt-2 flex items-start gap-2 rounded-lg px-3 py-2 text-sm", table.vision.looks_empty ? "bg-warn-soft text-ink" : "bg-surface-2 text-ink-2")}>
           <Cctv size={15} className="mt-0.5 shrink-0" aria-hidden />
@@ -273,7 +274,7 @@ export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, on
             : table.vision.state === "vacant" ? "Camera sees nobody seated." : `Camera view unknown: ${table.vision.reason.toLowerCase()}.`}</span>
         </p>
       )}
-      {!s ? <p className="mt-3 text-md text-ink-2">Nobody is seated here. Guests can scan the QR code, or you can take their order.</p> : s.orders.length === 0 ? <p className="mt-3 text-md text-ink-2">Seated, nothing ordered yet.</p> : (
+      {!s ? <p className="mt-3 text-md text-ink-2">Nobody is seated here. Guests can scan the QR code, or you can take their order.</p> : s.orders.length === 0 ? <p className="mt-3 text-md text-ink-2">{tr("Seated, nothing ordered yet.")}</p> : (
         <>
           {s.orders.map((o) => (
             <section key={o.id} className="mt-4" aria-label={`Order ${o.number}`}>
@@ -285,8 +286,8 @@ export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, on
                     <span className={cn("text-md", i.status === "cancelled" && "text-ink-2 line-through")}><b className="tnum">{i.qty}×</b> {i.name}
                       {i.modifiers.length > 0 && <span className="block text-sm text-ink-2">{i.modifiers.map((m) => m.name).join(", ")}</span>}</span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <span className={cn("text-sm font-semibold", i.status === "ready" ? "text-ok" : "text-ink-2")}>{ITEM_STATUS[i.status]}</span>
-                      {onCancelItem && ["queued", "preparing"].includes(i.status) && <button onClick={() => onCancelItem(i)} className="h-8 rounded border px-2 text-xs font-semibold text-ink hover:bg-surface-3" aria-label={`Cancel ${i.name}`}>Cancel</button>}
+                      <span className={cn("text-sm font-semibold", i.status === "ready" ? "text-ok" : "text-ink-2")}>{tr(ITEM_STATUS[i.status])}</span>
+                      {onCancelItem && ["queued", "preparing"].includes(i.status) && <button onClick={() => onCancelItem(i)} className="h-8 rounded border px-2 text-xs font-semibold text-ink hover:bg-surface-3" aria-label={`Cancel ${i.name}`}>{tr("Cancel")}</button>}
                     </span>
                   </li>
                 ))}
@@ -295,7 +296,7 @@ export function TableSheet({ table, lead, canOrder, onClose, onOrder, onSeat, on
           ))}
           <dl className="mt-3 border-t pt-3">
             <div className="flex justify-between text-md font-extrabold"><dt>{s.bill.status === "open" ? "Total so far" : `Bill ${s.bill.invoice_number}`}</dt><dd className="tnum">{fmt(s.bill.total_paise)}</dd></div>
-            {s.bill.status === "issued" && <div className="flex justify-between text-base font-semibold"><dt>Left to pay</dt><dd className="tnum">{fmt(s.bill.balance_paise)}</dd></div>}
+            {s.bill.status === "issued" && <div className="flex justify-between text-base font-semibold"><dt>{tr("Left to pay")}</dt><dd className="tnum">{fmt(s.bill.balance_paise)}</dd></div>}
             {s.bill.status === "paid" && <div className="flex items-center gap-1.5 text-base font-semibold text-ok"><Check size={16} aria-hidden /> Paid in full</div>}
           </dl>
         </>
@@ -358,7 +359,7 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
   if (!menu) return <div className="grid min-h-[40vh] place-items-center text-brand" role="status" aria-label="Loading menu"><Spinner size={26} /></div>;
   return (
     <div>
-      <h1 className="sr-only">Take an order</h1>
+      <h1 className="sr-only">{tr("Take an order")}</h1>
       <div className="sticky top-0 z-10 space-y-3 border-b bg-canvas/95 p-4 backdrop-blur">
         <div className="flex gap-2 overflow-x-auto scrollbar-none" role="radiogroup" aria-label="Table">
           {board.tables.map((t) => (
@@ -367,7 +368,7 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
           ))}
         </div>
         <label className="relative block">
-          <span className="sr-only">Find a dish</span>
+          <span className="sr-only">{tr("Find a dish")}</span>
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-2" aria-hidden />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a dish" className={cn("h-11 w-full rounded-xl border bg-surface pl-9 text-md outline-none focus:border-brand", speechSupported() ? "pr-12" : "pr-3")} />
           {speechSupported() && (
@@ -392,7 +393,7 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
             </li>
           );
         })}
-        {items.length === 0 && <li className="px-4 py-10 text-center text-md text-ink-2">No dishes match.</li>}
+        {items.length === 0 && <li className="px-4 py-10 text-center text-md text-ink-2">{tr("No dishes match.")}</li>}
       </ul>
       {cart.length > 0 && (
         <div className="fixed inset-x-0 bottom-[68px] z-20 mx-auto w-full max-w-[560px] px-3">
@@ -401,7 +402,7 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
       )}
       <ItemSheet item={open} onClose={() => setOpen(null)} onAdd={(l) => { setCart((c) => addLine(c, l)); setOpen(null); }} />
       <Dialog open={review} onClose={() => setReview(false)} title={`Order for table ${table?.label ?? ""}`}
-        footer={<Button block size="lg" disabled={busy} onClick={() => void send()}>{busy ? "Sending…" : "Send to kitchen"}</Button>}>
+        footer={<Button block size="lg" disabled={busy} onClick={() => void send()}>{busy ? "…" : tr("Send to kitchen")}</Button>}>
         <ul className="divide-y">
           {cart.map((l) => {
             const it = findItem(menu, l.item_id);
@@ -417,7 +418,7 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
           })}
         </ul>
         <label className="mt-3 block">
-          <span className="mb-2 block text-md font-bold">Allergies <span className="text-sm font-medium text-ink-2">(optional)</span></span>
+          <span className="mb-2 block text-md font-bold">{tr("Allergies")} <span className="text-sm font-medium text-ink-2">(optional)</span></span>
           <input value={allergy} maxLength={300} onChange={(e) => setAllergy(e.target.value)} placeholder="e.g. peanut allergy" className="h-12 w-full rounded-xl border bg-surface px-3 text-md outline-none focus:border-brand" />
         </label>
         <p className="mt-3 text-xs text-ink-2">Prices are checked again on the server before the kitchen sees the order.</p>

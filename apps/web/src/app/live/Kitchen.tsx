@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, ArrowLeft, Boxes, Check, ChefHat, Clock, Flame, ListOrdered, LogOut, Printer, Smartphone, User, Wifi, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { tr } from "@/lib/i18n";
 import { clock, mmss } from "@/lib/time";
 import { paper, printedTickets, printHtml, rememberPrinted, setPaper, ticketHtml, type Paper } from "@/lib/print";
 import { Alert, Spinner } from "@/ui";
@@ -72,9 +73,9 @@ export function Kitchen() {
             <div role="dialog" aria-label="Printing" className="absolute right-0 top-14 z-20 w-[300px] rounded-xl border bg-surface p-4 shadow-card">
               <label className="flex items-start gap-3 text-sm">
                 <input type="checkbox" className="mt-0.5 h-5 w-5" checked={auto} onChange={(e) => { setAuto(e.target.checked); localStorage.setItem("dc:autoprint", e.target.checked ? "1" : "0"); }} />
-                <span><b className="block">Print new tickets automatically</b><span className="text-ink-2">On this device, for {stationName ?? "all stations"}. Tickets already open aren't printed.</span></span>
+                <span><b className="block">{tr("Print new tickets automatically")}</b><span className="text-ink-2">On this device, for {stationName ?? "all stations"}. Tickets already open aren't printed.</span></span>
               </label>
-              <label className="mt-3 block text-sm font-bold" htmlFor="kot-paper">Paper</label>
+              <label className="mt-3 block text-sm font-bold" htmlFor="kot-paper">{tr("Paper")}</label>
               <select id="kot-paper" value={roll} onChange={(e) => { const v = e.target.value as Paper; setRoll(v); setPaper(v); }} className="mt-1 h-10 w-full rounded-lg border bg-surface-2 px-2 text-sm">
                 <option value="80">80 mm roll</option><option value="58">58 mm roll</option><option value="a4">A4 sheet</option>
               </select>
@@ -83,7 +84,7 @@ export function Kitchen() {
           )}
         </div>
         <button onClick={() => setAllDay((v) => !v)} aria-pressed={allDay} className={cn("hidden h-12 items-center gap-2 rounded-xl px-3 text-sm font-bold lg:flex", allDay ? "bg-surface-3 text-ink" : "text-ink-2")}><ListOrdered size={18} aria-hidden /> All-day</button>
-        {["owner", "manager", "chef"].includes(me.active!.role) && <Link to="/app/inventory" className="flex h-12 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-bold text-ink-2 hover:text-ink"><Boxes size={18} aria-hidden /> <span className="hidden sm:inline">Stock</span><span className="sr-only sm:hidden">Stock</span></Link>}
+        {["owner", "manager", "chef"].includes(me.active!.role) && <Link to="/app/inventory" className="flex h-12 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-bold text-ink-2 hover:text-ink"><Boxes size={18} aria-hidden /> <span className="hidden sm:inline">{tr("Stock")}</span><span className="sr-only sm:hidden">{tr("Stock")}</span></Link>}
         <div className="hidden text-right md:block">
           <p className="tnum text-lg font-extrabold">{clock(new Date())}</p>
           <p role="status" className={cn("flex items-center justify-end gap-1 text-2xs font-semibold", live.online ? "text-ok" : "text-warn")}>{live.online ? <><Wifi size={11} aria-hidden /> Live</> : <><WifiOff size={11} aria-hidden /> Reconnecting</>}</p>
@@ -95,7 +96,7 @@ export function Kitchen() {
         <main className="flex min-w-0 flex-1 items-start gap-3 overflow-x-auto p-3" aria-label="Tickets">
           {kds.tickets.length === 0 && (
             <div className="grid flex-1 place-items-center self-stretch text-center text-ink-2">
-              <div><Check size={44} className="mx-auto text-ok" aria-hidden /><p className="mt-3 text-xl font-bold text-ink">No open tickets</p><p className="mt-1 text-md">New orders appear here the moment they're placed.</p></div>
+              <div><Check size={44} className="mx-auto text-ok" aria-hidden /><p className="mt-3 text-xl font-bold text-ink">{tr("No open tickets")}</p><p className="mt-1 text-md">New orders appear here the moment they're placed.</p></div>
             </div>
           )}
           {active.map((t) => <Ticket key={t.order_id} t={t} age={live.age(t.created_at)} onPrint={() => print(t)} onItem={(id, to) => void post(`/kds/items/${id}`, to)} onBump={(to) => void post(`/kds/tickets/${t.order_id}`, to)} />)}
@@ -108,13 +109,13 @@ export function Kitchen() {
         </main>
         {allDay && (
           <aside aria-label="All-day counts" className="hidden w-[230px] shrink-0 overflow-y-auto border-l p-4 lg:block">
-            <h2 className="text-xs font-bold uppercase tracking-wide text-ink-2">All-day</h2>
-            <p className="mb-3 text-xs text-ink-2">Still to cook, all tickets</p>
+            <h2 className="text-xs font-bold uppercase tracking-wide text-ink-2">{tr("All-day")}</h2>
+            <p className="mb-3 text-xs text-ink-2">{tr("Still to cook, all tickets")}</p>
             <ul className="space-y-2">
               {[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => (
                 <li key={name} className="flex items-baseline gap-3"><span className="tnum w-8 text-right text-xl font-extrabold text-accent">{n}</span><span className="text-md font-semibold leading-snug">{name}</span></li>
               ))}
-              {counts.size === 0 && <li className="text-sm text-ink-2">Nothing waiting</li>}
+              {counts.size === 0 && <li className="text-sm text-ink-2">{tr("Nothing waiting")}</li>}
             </ul>
           </aside>
         )}
@@ -165,7 +166,7 @@ function Ticket({ t, age, done, onItem, onBump, onPrint }: { t: KdsTicket; age: 
       </ul>
       {!done && onBump && (
         <button onClick={() => onBump(anyNew ? "preparing" : "ready")} className="m-3 h-14 shrink-0 rounded-xl bg-ink text-md font-extrabold text-canvas transition active:scale-[0.99]">
-          {anyNew ? "Start all" : "Mark all ready"}
+          {anyNew ? tr("Start all") : tr("Mark all ready")}
         </button>
       )}
     </article>
