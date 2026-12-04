@@ -400,9 +400,10 @@ Module = Literal["occupancy", "raised_hand"]
 class CameraIn(In):
     name: str = Field(min_length=1, max_length=60)
     section_id: uuid.UUID | None = None
-    source_kind: Literal["rtsp", "fixture"] = "rtsp"
+    source_kind: Literal["rtsp", "fixture", "connector"] = "rtsp"
     network: Literal["internet", "onsite"] = "onsite"
     stream_url: str = Field(min_length=3, max_length=500)
+    connector_id: uuid.UUID | None = None  # for source_kind "connector": the site connector that relays it
     modules: list[Module] = Field(default_factory=lambda: ["occupancy", "raised_hand"], max_length=2)
 
 
@@ -440,6 +441,14 @@ class WorkerIn(In):
     name: str = Field(min_length=1, max_length=60)
 
 
+class StageStats(In):
+    """The S0 -> S1 ladder on one camera: frames S0 looked at, model runs, model speed."""
+
+    s0_frames: int = Field(ge=0)
+    s1_runs: int = Field(ge=0)
+    s1_p95_ms: float | None = Field(default=None, ge=0)
+
+
 class CameraBeat(In):
     id: uuid.UUID
     health: Literal["ok", "degraded", "frozen", "dark", "unreachable"]
@@ -448,6 +457,7 @@ class CameraBeat(In):
     fps: float | None = Field(default=None, ge=0, le=240)
     width: int | None = Field(default=None, ge=1, le=10000)
     height: int | None = Field(default=None, ge=1, le=10000)
+    stages: StageStats | None = None
 
 
 class HeartbeatIn(In):
@@ -730,3 +740,18 @@ class TestMessageIn(In):
     phone: str = Field(min_length=6, max_length=30)
 
     _p = field_validator("phone")(lambda cls, v: phone_e164(v))
+
+
+class ConnectorIn(In):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class ConnectorCameraBeat(In):
+    id: uuid.UUID
+    status: Literal["relaying", "connecting", "failed"]
+    detail: str = Field(default="", max_length=200)
+
+
+class ConnectorBeatIn(In):
+    version: str = Field(default="", max_length=40)
+    cameras: list[ConnectorCameraBeat] = Field(default_factory=list, max_length=64)

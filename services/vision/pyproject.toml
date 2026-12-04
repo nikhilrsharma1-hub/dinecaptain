@@ -14,7 +14,7 @@ dependencies = [
 onnx = ["onnxruntime==1.23.0"]
 
 [dependency-groups]
-dev = ["pytest==8.4.2", "ruff==0.13.3"]
+dev = ["onnx==1.19.1", "pytest==8.4.2", "ruff==0.13.3"]  # onnx: builds tiny synthetic models for the detector tests
 
 [tool.ruff]
 line-length = 140

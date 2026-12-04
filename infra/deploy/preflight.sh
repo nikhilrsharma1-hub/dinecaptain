@@ -49,7 +49,7 @@ if [ -n "$host" ]; then
 fi
 
 echo "== Tools for backups"
-for t in age rclone; do have "$t" && ok "$t is installed" || warn "$t is not installed (apt install $t)"; done
+for t in age gpg rclone; do have "$t" && ok "$t is installed" || warn "$t is not installed (apt install $t)"; done
 
 echo
 if [ "${#issues[@]}" -eq 0 ]; then echo "Preflight: nothing blocking."; else echo "Preflight: ${#issues[@]} thing(s) to sort out first:"; printf '  - %s\n' "${issues[@]}"; exit 1; fi

@@ -228,3 +228,20 @@ Addendum phases 4–6.
 Known limits:
 - Meta templates must be created and approved in Meta's own tools; DineCaptain stores their names and marks them approved by hand. The Meta adapter is unverified until a real WhatsApp Business account is connected.
 - Joining is still confirmed by staff; confirming by a WhatsApp code needs the same live account.
+
+## Camera ladder, site connector and live view (done, not yet run on real cameras)
+
+Modelled on SAI's S0–S3 tiers (read from SAI's docs; nothing in SAI changed).
+
+- [x] S0 change watcher (`dcvision/s0.py`): per-table-area change scores on a 160×90 grey picture against an adaptive background; lighting changes re-baseline; seated tables rechecked about once a second; a 20-second sentinel on quiet cameras.
+- [x] S1 YOLOX person detector (`dcvision/detectors.py`, Apache-2.0 weights, ONNX on CPU with a fixed thread budget): letterbox, decode, NMS; coordinates returned as shares of the original frame. The pose model runs only for people inside a table area and only when raised hands are on (`LadderDetector`).
+- [x] Stage figures per camera in the heartbeat (`stages`), shown on the Cameras page.
+- [x] Migration 0012: `site_connectors` (revocable token, hash stored, RLS); cameras with source "connector" (the local address goes only to its connector); `relay_status`, `stages`.
+- [x] Media layer: MediaMTX 1.21.0 (`--profile media`), every publish and read decided by `/api/internal/media-auth` against an HMAC token bound to one camera path, one action and a short expiry (connector publish 15 min, worker and live view 10 min). The cloud worker reads relayed cameras inside the private network. Live view is HLS through the site's own address (`/media/`), managers and captains only, audited.
+- [x] Site connector (`services/connector/dcconnector.py`): standard-library Python plus ffmpeg; polls its config, relays each camera with `-c copy`, reports relay status. No AI, outbound only.
+- [x] Cameras page: site connectors panel (add with a one-time token, revoke), "Through a site connector" camera source, relay status, "Watch live" (hls.js, or native HLS on Safari), ladder figures.
+- [x] Tests: 7 vision ladder tests (S0 run/rest decisions, lighting, quiet-camera savings, YOLOX decode and NMS, a synthetic ONNX model, pose only at tables); 4 API tests (tokens bound to path/action/time, media-auth decisions, connector config only for its own cameras with the worker reading the relay and never the local address, stage figures, revoke; live links by role and tenant); a browser flow (connector token, relayed camera, heartbeat, revoke) with axe checks.
+
+Known limits:
+- YOLOX and the pose model have not been run on real weights or footage yet; a benchmark needs the official weights downloaded.
+- Connectors at restaurants can publish only once the media server's RTSP(S) port is opened on the host firewall and `MEDIA_PUBLISH_URL` is set. Until then relaying works only inside the server (tested), and live view needs a relayed camera.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Proves the newest backup can actually be restored, without touching the live database.
-#   BACKUP_AGE_IDENTITY=/path/to/key.txt infra/backup/restore-drill.sh [backup.dump.age]
+#   BACKUP_AGE_IDENTITY=/path/to/key.txt (or BACKUP_GPG_IDENTITY=...) infra/backup/restore-drill.sh [backup file]
 # Restores into a scratch database, checks it is complete and still locked down, then removes it.
 . "$(dirname "$0")/lib.sh"
-file="${1:-$(ls -1t "$BACKUP_DIR"/"$DB_NAME"-*.dump.age 2>/dev/null | head -1)}"
+file="${1:-$( (ls -1t "$BACKUP_DIR"/"$DB_NAME"-*.dump.age "$BACKUP_DIR"/"$DB_NAME"-*.dump.gpg 2>/dev/null || true) | head -1)}"
 [ -f "$file" ] || die "no backup found in $BACKUP_DIR"
 DRILL="${DB_NAME}_drill"
 trap 'sql postgres "drop database if exists \"$DRILL\" with (force)" >/dev/null 2>&1 || true' EXIT

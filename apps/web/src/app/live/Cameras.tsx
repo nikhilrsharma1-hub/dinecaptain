@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Cctv, Check, Copy, Hand, KeyRound, Pencil, Plus, Server, Trash2, Users } from "lucide-react";
+import { Cctv, Check, Copy, Hand, KeyRound, Pencil, Play, Plus, Router, Server, Trash2, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ago, clock } from "@/lib/time";
 import { Alert, Badge, Button, Field, Input, Select, Spinner, type Tone } from "@/ui";
@@ -10,6 +10,7 @@ import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
 import { toast } from "../toast";
 import { useForm } from "../useForm";
+import { LiveView } from "./LiveView";
 import { useLive } from "./useLive";
 
 export const STATUS: Record<CameraStatus, { label: string; tone: Tone; help: string }> = {
@@ -34,8 +35,9 @@ const OUTCOME: Record<string, string> = {
 /** Camera registry: what is connected, whether it is healthy, and what it is allowed to do. */
 export function Cameras() {
   const live = useLive<CamerasData>("/cameras", "/ops/events");
-  const [modal, setModal] = useState<null | "add" | "worker" | { edit: Camera }>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [modal, setModal] = useState<null | "add" | "worker" | "connector" | { edit: Camera }>(null);
+  const [token, setToken] = useState<{ value: string; kind: "worker" | "connector" } | null>(null);
+  const [watching, setWatching] = useState<Camera | null>(null);
   const d = live.data;
   if (!d) return <Page title="Cameras"><Loading error={live.error} /></Page>;
 
@@ -85,7 +87,7 @@ export function Cameras() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2 className="truncate text-md font-bold">{c.name}</h2>
-                      <p className="truncate text-sm text-ink-2">{[sectionName(c.section_id), c.source_kind === "fixture" ? "Recorded test clip" : c.network === "onsite" ? "On the restaurant's network" : "Over the internet"].filter(Boolean).join(" · ")}</p>
+                      <p className="truncate text-sm text-ink-2">{[sectionName(c.section_id), c.source_kind === "fixture" ? "Recorded test clip" : c.source_kind === "connector" ? `Through ${d.connectors.find((x) => x.id === c.connector_id)?.name ?? "the site connector"}` : c.network === "onsite" ? "On the restaurant's network" : "Over the internet"].filter(Boolean).join(" · ")}</p>
                     </div>
                     {d.can_manage && (
                       <div className="flex shrink-0 gap-1">
@@ -98,6 +100,8 @@ export function Cameras() {
                   <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
                     <dt className="text-ink-2">Address</dt><dd className="truncate font-mono text-xs leading-5" title={c.stream_label}>{c.stream_label}</dd>
                     <dt className="text-ink-2">Last picture read</dt><dd>{c.last_frame_at ? ago(live.age(c.last_frame_at)) : "Never"}</dd>
+                    {c.source_kind === "connector" && <><dt className="text-ink-2">Relay</dt><dd>{c.relay_status || "Waiting for the connector"}</dd></>}
+                    {c.stages && c.stages.s0_frames > 0 && <><dt className="text-ink-2">Model use</dt><dd title="The quick change check looks at every picture. The person detector only runs when something changed, someone is seated, or on a regular check.">{ladder(c.stages)}</dd></>}
                     <dt className="text-ink-2">Tables</dt><dd className={cn(c.zones.length > 0 && !c.mapping_checked_at && "font-semibold text-warn")}>{areas}</dd>
                   </dl>
                   <fieldset className="mt-4 grid gap-2" disabled={!d.can_manage}>
@@ -115,6 +119,7 @@ export function Cameras() {
                   </fieldset>
                   <div className="mt-4 flex flex-wrap gap-3">
                     <Link to={`/app/cameras/${c.id}`}><Button variant={c.zones.length > 0 && c.mapping_checked_at ? "secondary" : "primary"}>{c.zones.length === 0 ? "Draw table areas" : c.mapping_checked_at ? "Table areas" : "Check and confirm areas"}</Button></Link>
+                    {c.source_kind === "connector" && d.media.live && <Button variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => setWatching(c)}>Watch live</Button>}
                     {d.can_manage && <Button variant="secondary" onClick={() => void send(`/cameras/${c.id}`, { method: "PATCH", body: { enabled: !c.enabled } }, c.enabled ? "Camera paused" : "Camera switched on")}>{c.enabled ? "Pause" : "Switch on"}</Button>}
                   </div>
                 </div>
@@ -146,6 +151,28 @@ export function Cameras() {
           )}
         </Panel>
 
+        <Panel title="Site connectors" sub="Brings cameras on the restaurant's private network to the cloud, sending outward only. It runs no AI, so any small computer will do."
+          footer={d.can_manage ? <Button variant="secondary" icon={<Router size={16} aria-hidden />} onClick={() => setModal("connector")}>Add connector</Button> : undefined}>
+          {!d.media.live && <p className="mb-3 text-sm text-ink-2">Cloud relaying isn't switched on for this installation yet. Cameras can still be read by a worker at the restaurant.</p>}
+          {d.connectors.length === 0 ? <p className="text-md text-ink-2">No connector. Use one when you want the cameras read in the cloud, or watched live from anywhere, without a worker at the restaurant.</p> : (
+            <ul className="-my-2 divide-y">
+              {d.connectors.map((x) => (
+                <li key={x.id} className="flex items-center gap-3 py-3">
+                  <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl", x.online ? "bg-ok-soft text-ink" : "bg-surface-3 text-ink-2")}><Router size={18} aria-hidden /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-base font-bold">{x.name}</p>
+                    <p className="text-sm text-ink-2">{x.online ? "Connected" : x.last_seen_at ? `Last heard from ${ago(live.age(x.last_seen_at))}` : "Never connected"}{x.version && ` · version ${x.version}`} · {d.cameras.filter((c) => c.connector_id === x.id).length} cameras</p>
+                  </div>
+                  {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Revoke ${x.name}`} onClick={async () => {
+                    if (await confirmAsk({ title: `Revoke ${x.name}?`, body: "Its token stops working at once and its cameras stop being relayed. Remove or move those cameras afterwards.", cta: "Revoke", danger: true }))
+                      await send(`/vision/connectors/${x.id}`, { method: "DELETE" }, "Connector revoked");
+                  }}>Revoke</Button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
         <Panel title="What the cameras noticed" sub={`Raised hands count from ${Math.round(d.thresholds.raised_hand * 100)}% sure. Newest first.`}>
           {d.recent.length === 0 ? <p className="text-md text-ink-2">Nothing yet.</p> : (
             <ul className="-my-2 divide-y">
@@ -162,25 +189,28 @@ export function Cameras() {
       </div>
 
       {(modal === "add" || (modal && typeof modal === "object")) && <CameraDialog data={d} camera={typeof modal === "object" ? modal.edit : null} onClose={() => setModal(null)} onSaved={(r) => { live.accept(r); setModal(null); }} />}
-      {modal === "worker" && <WorkerDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); setToken(r.token ?? null); }} />}
-      {token && <TokenDialog token={token} onClose={() => setToken(null)} />}
+      {modal === "worker" && <WorkerDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "worker" }); }} />}
+      {modal === "connector" && <ConnectorDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "connector" }); }} />}
+      {token && <TokenDialog token={token.value} kind={token.kind} publishReady={d.media.publish_ready} onClose={() => setToken(null)} />}
+      {watching && <LiveView camera={watching} onClose={() => setWatching(null)} />}
     </Page>
   );
 }
 
 function CameraDialog({ data, camera, onClose, onSaved }: { data: CamerasData; camera: Camera | null; onClose: () => void; onSaved: (d: CamerasData) => void }) {
-  const f = useForm({ name: camera?.name ?? "", section_id: camera?.section_id ?? "", network: camera?.network ?? "onsite", stream_url: "", source_kind: camera?.source_kind ?? "rtsp" });
+  const f = useForm({ name: camera?.name ?? "", section_id: camera?.section_id ?? "", network: camera?.network ?? "onsite", stream_url: "", source_kind: camera?.source_kind ?? "rtsp", connector_id: camera?.connector_id ?? data.connectors[0]?.id ?? "" });
   const submit = f.submit(async (v) => {
     const common = { name: v.name.trim(), section_id: v.section_id || null };
     onSaved(camera
       ? await api<CamerasData>(`/cameras/${camera.id}`, { method: "PATCH", body: { ...common, ...(v.stream_url.trim() ? { stream_url: v.stream_url.trim(), network: v.network } : {}) } })
-      : await api<CamerasData>("/cameras", { body: { ...common, network: v.network, source_kind: v.source_kind, stream_url: v.stream_url.trim() } }));
+      : await api<CamerasData>("/cameras", { body: { ...common, network: v.source_kind === "connector" ? "onsite" : v.network, source_kind: v.source_kind, stream_url: v.stream_url.trim(), ...(v.source_kind === "connector" ? { connector_id: v.connector_id } : {}) } }));
     toast(camera ? "Camera saved" : "Camera added");
   }, (v) => ({
     name: v.name.trim() ? undefined : "Give the camera a name staff will recognise.",
     stream_url: camera || v.stream_url.trim() ? undefined : "Enter the camera's stream address.",
   }));
   const clip = f.values.source_kind === "fixture";
+  const relayed = f.values.source_kind === "connector";
   return (
     <Dialog open onClose={onClose} title={camera ? `Edit ${camera.name}` : "Add a camera"} wide
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="camera-form" disabled={f.busy} icon={f.busy ? <Spinner /> : undefined}>{camera ? "Save" : "Add camera"}</Button></>}>
@@ -192,13 +222,20 @@ function CameraDialog({ data, camera, onClose, onSaved }: { data: CamerasData; c
         <Field label="Section" optional name="section_id">
           {(p) => <Select {...p} value={f.values.section_id} onChange={(e) => f.set("section_id", e.target.value)}><option value="">Not set</option>{data.sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>}
         </Field>
-        {!camera && data.fixtures_allowed && (
-          <Field label="Source" name="source_kind" hint={clip ? "A drawn demonstration clip. For trying things out without a real camera." : undefined}>
-            {(p) => <Select {...p} value={f.values.source_kind} onChange={(e) => { f.set("source_kind", e.target.value as "rtsp" | "fixture"); f.set("stream_url", e.target.value === "fixture" ? "fixture:demo" : ""); }}>
-              <option value="rtsp">Network camera or recorder (RTSP)</option><option value="fixture">Recorded test clip</option></Select>}
+        {!camera && (data.fixtures_allowed || data.connectors.length > 0) && (
+          <Field label="Source" name="source_kind" hint={clip ? "A drawn demonstration clip. For trying things out without a real camera." : relayed ? "The site connector reads the camera on the restaurant's network and relays it to the cloud." : undefined}>
+            {(p) => <Select {...p} value={f.values.source_kind} onChange={(e) => { f.set("source_kind", e.target.value as Camera["source_kind"]); f.set("stream_url", e.target.value === "fixture" ? "fixture:demo" : ""); }}>
+              <option value="rtsp">Network camera or recorder (RTSP)</option>
+              {data.connectors.length > 0 && <option value="connector">Through a site connector</option>}
+              {data.fixtures_allowed && <option value="fixture">Recorded test clip</option>}</Select>}
           </Field>
         )}
-        {!clip && (
+        {relayed && !camera && (
+          <Field label="Site connector" name="connector_id" error={f.errors.connector_id}>
+            {(p) => <Select {...p} value={f.values.connector_id} onChange={(e) => f.set("connector_id", e.target.value)}>{data.connectors.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>}
+          </Field>
+        )}
+        {!clip && !relayed && camera?.source_kind !== "connector" && (
           <Field label="Where is the camera reached?" name="network" hint={f.values.network === "onsite" ? "The worker runs on a computer inside the restaurant, next to the cameras. Nothing is opened to the internet." : "Only for a stream that is meant to be reached from outside. Private addresses are refused."}>
             {(p) => <Select {...p} value={f.values.network} onChange={(e) => f.set("network", e.target.value as "onsite" | "internet")}>
               <option value="onsite">On the restaurant's network</option><option value="internet">Over the internet</option></Select>}
@@ -229,16 +266,39 @@ function WorkerDialog({ onClose, onMade }: { onClose: () => void; onMade: (d: Ca
   );
 }
 
-function TokenDialog({ token, onClose }: { token: string; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
+function ladder(st: NonNullable<Camera["stages"]>): string {
+  const skipped = Math.max(0, Math.round((1 - st.s1_runs / st.s0_frames) * 100));
+  return `Detector ran on ${st.s1_runs} of ${st.s0_frames} pictures (${skipped}% skipped)${st.s1_p95_ms != null ? `, ${Math.round(st.s1_p95_ms)} ms each` : ""}`;
+}
+
+function ConnectorDialog({ onClose, onMade }: { onClose: () => void; onMade: (d: CamerasData) => void }) {
+  const f = useForm({ name: "" });
+  const submit = f.submit(async (v) => onMade(await api<CamerasData>("/vision/connectors", { body: { name: v.name.trim() } })), (v) => ({ name: v.name.trim() ? undefined : "Name the computer it will run on." }));
   return (
-    <Dialog open onClose={onClose} title="Worker token" wide footer={<Button onClick={onClose}>I've saved it</Button>}>
-      <Alert tone="warn" title="Copy this now. It won't be shown again.">Anyone with this token can report camera readings for your restaurant. Keep it on the worker computer only. You can revoke it here at any time.</Alert>
+    <Dialog open onClose={onClose} title="Add a site connector"
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="connector-form" disabled={f.busy}>Create token</Button></>}>
+      <form id="connector-form" onSubmit={submit} noValidate className="grid gap-4">
+        {f.formError && <Alert title={f.formError} />}
+        <Field label="Where will it run?" name="name" error={f.errors.name} hint="A computer at the restaurant on the same network as the cameras. For example: Billing counter PC.">
+          {(p) => <Input {...p} data-autofocus maxLength={60} value={f.values.name} onChange={(e) => f.set("name", e.target.value)} />}
+        </Field>
+      </form>
+    </Dialog>
+  );
+}
+
+function TokenDialog({ token, kind, publishReady, onClose }: { token: string; kind: "worker" | "connector"; publishReady: boolean; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const worker = kind === "worker";
+  return (
+    <Dialog open onClose={onClose} title={worker ? "Worker token" : "Connector token"} wide footer={<Button onClick={onClose}>I've saved it</Button>}>
+      <Alert tone="warn" title="Copy this now. It won't be shown again.">{worker ? "Anyone with this token can report camera readings for your restaurant." : "Anyone with this token can receive your cameras' local addresses and relay them."} Keep it on that computer only. You can revoke it here at any time.</Alert>
       <div className="mt-4 flex items-center gap-2">
         <code className="min-w-0 flex-1 rounded-md bg-surface-2 px-3 py-2.5 font-mono text-sm [overflow-wrap:anywhere]" aria-label="Worker token">{token}</code>
         <Button variant="secondary" icon={copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />} onClick={() => { void navigator.clipboard?.writeText(token).then(() => setCopied(true)); }}>{copied ? "Copied" : "Copy"}</Button>
       </div>
-      <p className="mt-4 text-sm text-ink-2">On the worker computer, set it as <code className="font-mono">DCV_TOKEN</code> and start the worker. Setup steps are in <code className="font-mono">services/vision/README.md</code>.</p>
+      {worker ? <p className="mt-4 text-sm text-ink-2">On the worker computer, set it as <code className="font-mono">DCV_TOKEN</code> and start the worker. Setup steps are in <code className="font-mono">services/vision/README.md</code>.</p>
+        : <p className="mt-4 text-sm text-ink-2">On the restaurant computer, set it as <code className="font-mono">DCC_TOKEN</code> and start the connector. Then add cameras here with the source "Through a site connector". Setup steps are in <code className="font-mono">services/connector/README.md</code>.{!publishReady && " Relaying from restaurants isn't open on this installation yet, so the connector will wait until it is."}</p>}
     </Dialog>
   );
 }

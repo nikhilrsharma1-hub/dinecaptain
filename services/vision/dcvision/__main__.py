@@ -13,8 +13,11 @@ def main() -> int:
     run = sub.add_parser("run", help="read the cameras and report to the API")
     run.add_argument("--api", default=os.environ.get("DCV_API_URL", "http://localhost:8000"), help="where DineCaptain runs")
     run.add_argument("--fixtures", type=Path, default=None, help="folder of test clips made with make-fixture")
-    run.add_argument("--detector", choices=["replay", "onnx"], default="replay")
-    run.add_argument("--model", type=Path, default=None, help="pose model file for --detector onnx")
+    run.add_argument("--detector", choices=["replay", "onnx", "yolox"], default="replay",
+                     help="yolox: the S0 -> S1 ladder with a YOLOX person model (add --pose-model for raised hands)")  # fmt: skip
+    run.add_argument("--model", type=Path, default=None, help="model file: pose model for onnx, YOLOX model for yolox")
+    run.add_argument("--pose-model", type=Path, default=None, help="with --detector yolox: pose model, run only for people at tables")
+    run.add_argument("--threads", type=int, default=2, help="CPU threads per model (a fixed budget per worker)")
     fx = sub.add_parser("make-fixture", help="draw the demonstration clip and its pose data")
     fx.add_argument("--out", type=Path, required=True)
     fx.add_argument("--name", default="demo")
@@ -38,10 +41,16 @@ def main() -> int:
     if not token:
         print("Set DCV_TOKEN to the worker token from DineCaptain (Cameras, Add worker).", file=sys.stderr)
         return 2
-    from .detectors import OnnxPoseDetector, ReplayDetector
+    from .detectors import LadderDetector, OnnxPoseDetector, ReplayDetector, YoloxDetector
     from .worker import Api, Worker
 
-    if args.detector == "onnx":
+    if args.detector == "yolox":
+        if not args.model:
+            print("--detector yolox needs --model <yolox_s.onnx or yolox_nano.onnx>", file=sys.stderr)
+            return 2
+        pose = OnnxPoseDetector(args.pose_model, threads=args.threads) if args.pose_model else None
+        detector = LadderDetector(YoloxDetector(args.model, threads=args.threads), pose)
+    elif args.detector == "onnx":
         if not args.model:
             print("--detector onnx needs --model <file.onnx>", file=sys.stderr)
             return 2

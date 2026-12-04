@@ -20,6 +20,36 @@ cameras (RTSP) --> vision worker --> DineCaptain API --> tasks for staff, live f
 - Faces are never detected or stored. A still picture is sent only when a manager presses "Take a picture" to draw
   table areas, and only the latest one is kept.
 
+## The ladder: cheap checks first, models only when they matter
+
+Modelled on SAI's tiered approach. Each camera frame climbs only as far as it needs to:
+
+| Stage | What runs | When |
+|---|---|---|
+| S0 | Change watcher: a 160×90 grey picture compared with a slowly adapting background, per table area | Every frame. Costs almost nothing. Lights going on or off re-baseline instead of waking every table. |
+| S1 | YOLOX person detector (Apache-2.0, ONNX on CPU) | Only when S0 sees change at a table, a table is seated (about once a second), or the 20-second sentinel check. A quiet empty room runs it about 3 times a minute instead of 4 times a second. |
+| S1b | Pose model | Only for people S1 found inside a table area, and only when raised hands are switched on for that camera. |
+| S2 | The table rules (seated, raised hand, not greeted) with smoothing and thresholds | On every S1 result. |
+| S3 | A person | Every camera reading is a suggestion: staff confirm, nothing opens, closes or bills a table. |
+
+The worker reports, per camera, how many frames S0 looked at, how many times S1 ran and S1's speed (95th
+percentile). The Cameras page shows this as "Detector ran on N of M pictures".
+
+```bash
+uv run python -m dcvision run --detector yolox --model ./models/yolox_s.onnx --pose-model ./models/pose.onnx --threads 2
+```
+
+YOLOX weights come from the Megvii YOLOX releases (Apache-2.0). `yolox_nano` (416×416) suits small computers;
+`yolox_s` (640×640) is more accurate. The decoder is tested on a synthetic ONNX model with the real output layout,
+but has **not yet been benchmarked on real weights or real footage.**
+
+## Cameras on the restaurant's network, read in the cloud
+
+If there is no computer for a worker at the restaurant, a **site connector** can relay the cameras to the cloud
+instead (`services/connector`). It runs no AI: it reads each camera on the local network and pushes it outward to
+the DineCaptain media server. The cloud worker then reads the relayed stream. Managers and captains can also watch
+a relayed camera live from the Cameras page; each view is recorded in the audit log.
+
 ## Set up
 
 1. In DineCaptain, open **Cameras**, add each camera, then **Add worker**. Copy the token; it is shown once.
@@ -30,7 +60,7 @@ cd services/vision
 uv sync
 export DCV_API_URL=https://your-dinecaptain-address
 export DCV_TOKEN=dcv_...            # from step 1; keep it out of shell history and files others can read
-uv run python -m dcvision run --detector onnx --model /path/to/pose-model.onnx
+uv run python -m dcvision run --detector yolox --model /path/to/yolox_nano.onnx --pose-model /path/to/pose-model.onnx
 ```
 
 3. Back in **Cameras**, wait for "Live", open the camera, take a picture, draw each table's seating area, check the
