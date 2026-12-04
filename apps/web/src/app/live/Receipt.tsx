@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { Printer } from "lucide-react";
 import { fmt } from "@/lib/money";
+import { pageCss, paper, setPaper, type Paper } from "@/lib/print";
 import { Button } from "@/ui";
 import { type Receipt as ReceiptData } from "../api";
 import { Loading } from "../components/Page";
@@ -14,6 +15,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "nume
 export function Receipt() {
   const { billId = "" } = useParams();
   const r = useApi<ReceiptData>(`/bills/${billId}/receipt`);
+  const [roll, setRoll] = useState<Paper>(paper);
   useEffect(() => {
     const root = document.documentElement, before = root.dataset.theme;
     root.dataset.theme = "light";
@@ -28,7 +30,12 @@ export function Receipt() {
 
   return (
     <main className="min-h-dvh bg-surface-3 p-4 print:bg-white print:p-0">
-      <div className="mx-auto mb-4 flex w-full max-w-[380px] justify-end print:hidden">
+      <style>{pageCss(roll)}</style>
+      <div className="mx-auto mb-4 flex w-full max-w-[380px] items-center justify-end gap-2 print:hidden">
+        <label className="sr-only" htmlFor="bill-paper">Paper</label>
+        <select id="bill-paper" value={roll} onChange={(e) => { const v = e.target.value as Paper; setRoll(v); setPaper(v); }} className="h-10 rounded-lg border bg-white px-2 text-sm">
+          <option value="80">80 mm roll</option><option value="58">58 mm roll</option><option value="a4">A4 sheet</option>
+        </select>
         <Button icon={<Printer size={16} aria-hidden />} onClick={() => window.print()}>Print</Button>
       </div>
       <article className="mx-auto w-full max-w-[380px] rounded-lg bg-white p-6 text-[13px] leading-5 text-black shadow-card print:max-w-none print:rounded-none print:p-0 print:shadow-none" aria-label={`Bill ${bill.invoice_number}`}>

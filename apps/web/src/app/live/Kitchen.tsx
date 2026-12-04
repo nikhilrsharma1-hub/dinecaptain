@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, ArrowLeft, Boxes, Check, ChefHat, Clock, Flame, ListOrdered, LogOut, Smartphone, User, Wifi, WifiOff } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, Check, ChefHat, Clock, Flame, ListOrdered, LogOut, Printer, Smartphone, User, Wifi, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { clock, mmss } from "@/lib/time";
+import { paper, printedTickets, printHtml, rememberPrinted, setPaper, ticketHtml, type Paper } from "@/lib/print";
 import { Alert, Spinner } from "@/ui";
 import { api, ApiError, type Kds, type KdsTicket } from "../api";
 import { useSession } from "../session";
@@ -19,6 +20,21 @@ export function Kitchen() {
   useTick();
   useEffect(() => { document.title = `${me.active!.name} · Kitchen`; }, [me]);
   const kds = live.data;
+  const stationName = kds?.stations.find((s) => s.id === station)?.name ?? null;
+  const [printOpen, setPrintOpen] = useState(false);
+  const [auto, setAuto] = useState(() => localStorage.getItem("dc:autoprint") === "1");
+  const [roll, setRoll] = useState<Paper>(paper);
+  const queue = useRef(Promise.resolve());
+  const print = (t: KdsTicket) => { queue.current = queue.current.then(() => printHtml(ticketHtml(t, stationName, roll))); };
+  // Auto-print: each new ticket once per device and station. Tickets already open when it's switched on are not printed.
+  useEffect(() => {
+    if (!kds || !auto) return;
+    const seen = printedTickets(station);
+    const fresh = kds.tickets.filter((t) => t.status === "new" && !seen.has(t.order_id));
+    if (localStorage.getItem(`dc:printed:${station ?? "all"}`) === null) { kds.tickets.forEach((t) => seen.add(t.order_id)); rememberPrinted(station, seen); return; }
+    fresh.forEach((t) => { seen.add(t.order_id); print(t); });
+    if (fresh.length) rememberPrinted(station, seen);
+  }, [kds, auto, station]); // eslint-disable-line react-hooks/exhaustive-deps
   const post = async (path: string, to: "preparing" | "ready") => {
     try { live.accept(await api<Kds>(path, { body: { to, station_id: station } })); } catch (e) {
       if (!(e instanceof ApiError && e.code === "nothing_to_do")) toast(e instanceof ApiError ? e.message : "That didn't work. Try again.", "crit");
@@ -47,6 +63,25 @@ export function Kitchen() {
             </button>
           ))}
         </div>
+        <div className="relative">
+          <button onClick={() => setPrintOpen((v) => !v)} aria-expanded={printOpen} aria-label="Printing" title="Printing"
+            className={cn("flex h-12 items-center gap-2 rounded-xl px-3 text-sm font-bold", auto ? "bg-surface-3 text-ink" : "text-ink-2 hover:text-ink")}>
+            <Printer size={18} aria-hidden /><span className="hidden lg:inline">{auto ? "Auto-print on" : "Print"}</span>
+          </button>
+          {printOpen && (
+            <div role="dialog" aria-label="Printing" className="absolute right-0 top-14 z-20 w-[300px] rounded-xl border bg-surface p-4 shadow-card">
+              <label className="flex items-start gap-3 text-sm">
+                <input type="checkbox" className="mt-0.5 h-5 w-5" checked={auto} onChange={(e) => { setAuto(e.target.checked); localStorage.setItem("dc:autoprint", e.target.checked ? "1" : "0"); }} />
+                <span><b className="block">Print new tickets automatically</b><span className="text-ink-2">On this device, for {stationName ?? "all stations"}. Tickets already open aren't printed.</span></span>
+              </label>
+              <label className="mt-3 block text-sm font-bold" htmlFor="kot-paper">Paper</label>
+              <select id="kot-paper" value={roll} onChange={(e) => { const v = e.target.value as Paper; setRoll(v); setPaper(v); }} className="mt-1 h-10 w-full rounded-lg border bg-surface-2 px-2 text-sm">
+                <option value="80">80 mm roll</option><option value="58">58 mm roll</option><option value="a4">A4 sheet</option>
+              </select>
+              <p className="mt-3 text-xs text-ink-2">Install the receipt printer on this device as a normal printer. To print without the dialog, open this screen in Chrome started with <code className="font-mono">--kiosk-printing</code>.</p>
+            </div>
+          )}
+        </div>
         <button onClick={() => setAllDay((v) => !v)} aria-pressed={allDay} className={cn("hidden h-12 items-center gap-2 rounded-xl px-3 text-sm font-bold lg:flex", allDay ? "bg-surface-3 text-ink" : "text-ink-2")}><ListOrdered size={18} aria-hidden /> All-day</button>
         {["owner", "manager", "chef"].includes(me.active!.role) && <Link to="/app/inventory" className="flex h-12 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-bold text-ink-2 hover:text-ink"><Boxes size={18} aria-hidden /> <span className="hidden sm:inline">Stock</span><span className="sr-only sm:hidden">Stock</span></Link>}
         <div className="hidden text-right md:block">
@@ -63,7 +98,7 @@ export function Kitchen() {
               <div><Check size={44} className="mx-auto text-ok" aria-hidden /><p className="mt-3 text-xl font-bold text-ink">No open tickets</p><p className="mt-1 text-md">New orders appear here the moment they're placed.</p></div>
             </div>
           )}
-          {active.map((t) => <Ticket key={t.order_id} t={t} age={live.age(t.created_at)} onItem={(id, to) => void post(`/kds/items/${id}`, to)} onBump={(to) => void post(`/kds/tickets/${t.order_id}`, to)} />)}
+          {active.map((t) => <Ticket key={t.order_id} t={t} age={live.age(t.created_at)} onPrint={() => print(t)} onItem={(id, to) => void post(`/kds/items/${id}`, to)} onBump={(to) => void post(`/kds/tickets/${t.order_id}`, to)} />)}
           {waiting.length > 0 && (
             <section className="flex max-h-full shrink-0 flex-col gap-3 overflow-y-auto" aria-label="Ready, waiting for pickup">
               <h2 className="whitespace-nowrap px-1 pt-1 text-xs font-bold uppercase tracking-wide text-ink-2">Ready · waiting for pickup</h2>
@@ -88,7 +123,7 @@ export function Kitchen() {
   );
 }
 
-function Ticket({ t, age, done, onItem, onBump }: { t: KdsTicket; age: number; done?: boolean; onItem?: (id: string, to: "preparing" | "ready") => void; onBump?: (to: "preparing" | "ready") => void }) {
+function Ticket({ t, age, done, onItem, onBump, onPrint }: { t: KdsTicket; age: number; done?: boolean; onItem?: (id: string, to: "preparing" | "ready") => void; onBump?: (to: "preparing" | "ready") => void; onPrint?: () => void }) {
   const ratio = age / 60 / t.prep_minutes;
   const state = done ? "done" : ratio > 1 ? "late" : ratio > 0.7 ? "warn" : "ok";
   const anyNew = t.items.some((i) => i.status === "queued");
@@ -105,6 +140,7 @@ function Ticket({ t, age, done, onItem, onBump }: { t: KdsTicket; age: number; d
           <p className="tnum flex items-center justify-end gap-1 text-2xl font-black leading-none">{state === "late" ? <Flame size={20} aria-hidden /> : <Clock size={18} className="opacity-70" aria-hidden />}{mmss(age)}</p>
           <p className="mt-1 text-2xs font-bold">{state === "late" ? `LATE · target ${t.prep_minutes} min` : state === "done" ? "Ready" : `Target ${t.prep_minutes} min`}</p>
         </div>
+        {onPrint && <button onClick={onPrint} aria-label={`Print ticket ${t.number}`} title="Print ticket" className="grid h-10 w-9 shrink-0 place-items-center rounded-lg hover:bg-black/10"><Printer size={18} aria-hidden /></button>}
       </div>
       {t.allergy_note && <p className="flex items-start gap-2 bg-crit px-4 py-2 text-sm font-extrabold text-canvas"><AlertTriangle size={17} className="mt-0.5 shrink-0" aria-hidden /> ALLERGY · {t.allergy_note}</p>}
       {t.note && <p className="border-b px-4 py-2 text-sm italic text-ink-2">“{t.note}”</p>}
