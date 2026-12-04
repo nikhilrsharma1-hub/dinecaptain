@@ -113,9 +113,9 @@ function Home() {
   return <Navigate to={me ? homeFor(me) : "/login"} replace />;
 }
 
-function ErrorPage() {
+function ErrorPage({ notFound }: { notFound?: boolean }) {
   const err = useRouteError() as { status?: number } | undefined;
-  const missing = err?.status === 404;
+  const missing = notFound || err?.status === 404;
   return (
     <div className="grid min-h-dvh place-items-center p-6 text-center">
       <div className="max-w-sm">
@@ -191,7 +191,7 @@ const router = createBrowserRouter([
       { path: "t/:token", element: <GuestApp /> },
       { path: "pay/sandbox/:ref", element: <SandboxPay /> },
       { path: "prototype", element: <Suspense fallback={<Splash />}><Prototype /></Suspense> },
-      { path: "*", element: <ErrorPage /> },
+      { path: "*", element: <ErrorPage notFound /> },
     ],
   },
 ]);

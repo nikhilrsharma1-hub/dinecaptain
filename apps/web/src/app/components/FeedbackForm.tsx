@@ -22,8 +22,8 @@ export function FeedbackForm({ path, title = "How was it?" }: { path: string; ti
   const row = (label: string, value: number, set: (n: number) => void) => (
     <div role="radiogroup" aria-label={label} className="flex items-center justify-between gap-3">
       <span className="text-sm font-semibold">{label}</span>
-      <span className="flex">{[1, 2, 3, 4, 5].map((n) => (
-        <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} of 5`} onClick={() => set(n)} className="grid h-10 w-10 place-items-center">
+      <span className="flex min-w-0">{[1, 2, 3, 4, 5].map((n) => (
+        <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} of 5`} onClick={() => set(n)} className="grid h-10 w-10 min-w-0 shrink place-items-center">
           <Star size={24} className={cn(n <= value ? "fill-current text-brand" : "text-ink-3")} aria-hidden />
         </button>
       ))}</span>

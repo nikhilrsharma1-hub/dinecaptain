@@ -5,7 +5,9 @@ export const PASSWORD = "Tandoor-Nights-42";
 export const uid = () => Math.random().toString(36).slice(2, 8);
 
 export async function axe(page: Page, label: string) {
-  // Let entrance animations finish: a half-faded dialog has no meaningful contrast to measure.
+  // Let entrance animations and colour transitions finish: a half-faded dialog has no meaningful contrast to measure.
+  // Two frames first, so a transition from a state change that just rendered (a button turning primary) has started.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))));
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect(r.violations.map((v) => `${label}: ${v.id} ${v.nodes.map((n) => `${n.target.join(" ")} [${n.any.map((a) => a.message).join("; ")}]`).slice(0, 3).join(", ")}`)).toEqual([]);
