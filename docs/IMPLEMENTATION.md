@@ -258,3 +258,20 @@ Known limits:
 - [x] Server health (migration 0018): disk, load and database size on `/admin`; push alert to platform admins when the disk passes 85% or load stays high.
 
 Known limits: menu import from PDF/photo, online payments and off-server backups are deliberately left out for now (owner decision 2026-12-04). Inventory is shared across branches.
+
+## Gap closing (done, 2026-12-04, second round)
+
+From the gap analysis against the blueprint and growth addendum (email, payment gateway and WhatsApp excluded by owner decision):
+
+- [x] Floor: split a bill by dish (equal and custom-amount splits already existed); tables held until cleared (owner-set hold, 0 = off) at guest scan, reception and seating; late-food push to kitchen staff; serve tasks already mark food served.
+- [x] Staff: on duty / on break / off (only on-duty staff get new tasks; the backup takes over), hand a task to someone else from the live floor, Hindi on the waiter app and kitchen display.
+- [x] Owner settings: escalation timings, late-food grace and table hold (migration 0019); weekly opening hours per branch.
+- [x] Guest: dish photos and Hindi dish names (migration 0020), Hindi/English menu switch, online booking page `/reserve` (owner switch, respects opening hours, rate-limited).
+- [x] Owner tools: period report (turns, time at table, service speed by request, kitchen timing and late share, bookings, branches side by side), incidents log (migration 0021), E-Operator answers on bookings, duty and incidents.
+- [x] Platform: terms and privacy pages (drafts for legal review), confirm password on sign-up, signed-in devices, features by restaurant type (migration 0022), data export, closing a restaurant, per-restaurant app name/colour/icon, setup steps for billing, E-Operator and go live with a readiness checklist.
+- [x] Cameras, SAI Connector style (migration 0023): one-time pairing codes, pictures over HTTPS from the connector (no open port), cloud worker reads them, near-live view and camera wall.
+- [x] Docs: ARCHITECTURE, API, RUNBOOK, SECURITY.
+
+Corrections to the gap analysis found while building: equal/custom bill splits, person tracking in the vision worker, member self-deletion and customer export already existed.
+
+Still not done: P1/P2 camera modules (entry/exit, waiter visits, food pass, safety, hygiene) need real footage to build and validate; stock per branch; native app for locked-screen alerts.
