@@ -33,6 +33,7 @@ export function Receipt() {
       </div>
       <article className="mx-auto w-full max-w-[380px] rounded-lg bg-white p-6 text-[13px] leading-5 text-black shadow-card print:max-w-none print:rounded-none print:p-0 print:shadow-none" aria-label={`Bill ${bill.invoice_number}`}>
         <header className="text-center">
+          {r.data.logo_url && <img src={r.data.logo_url} alt="" aria-hidden className="mx-auto mb-1 h-14 w-auto max-w-[60%] object-contain grayscale" />}
           <h1 className="text-lg font-extrabold tracking-tight">{r.data.restaurant}</h1>
           {r.data.outlet !== r.data.restaurant && <p>{r.data.outlet}</p>}
           {r.data.address && <p className="whitespace-pre-line">{r.data.address}</p>}

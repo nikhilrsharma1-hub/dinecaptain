@@ -98,7 +98,7 @@ export function GuestApp() {
     <div className="min-h-dvh bg-surface-3">
       <div className="relative mx-auto flex min-h-dvh w-full max-w-[520px] flex-col bg-surface shadow-card">
         <header className="flex items-center gap-3 px-5 pb-3 pt-4">
-          <Monogram name={state.restaurant.name} color={state.restaurant.primary_color} size={42} className="rounded-full" />
+          <Monogram name={state.restaurant.name} color={state.restaurant.primary_color} logo={state.restaurant.logo_url} size={42} className="rounded-full" />
           <div className="min-w-0">
             <p className="truncate font-display text-lg font-bold leading-tight">{state.restaurant.name}</p>
             <p className="text-sm font-semibold text-ink-2">Table {state.table.label} · {state.table.section}</p>

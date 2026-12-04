@@ -16,6 +16,7 @@ from ..events import stream
 from ..ratelimit import hit
 from ..schemas import GuestPaymentIn, GuestRequestIn, GuestSessionIn, OrderIn
 from ..security import token_hash
+from .workspace import logo_url
 
 router = APIRouter(prefix="/api/v1/guest", tags=["guest"])
 
@@ -54,7 +55,7 @@ async def state(conn, g: Guest) -> dict:
         (
             await conn.execute(
                 text(
-                    "select tn.name restaurant, b.primary_color, t.label, s.name section from dining_tables t "
+                    "select tn.name restaurant, b.primary_color, b.logo_updated_at, t.tenant_id, t.label, s.name section from dining_tables t "
                     "join sections s on s.id = t.section_id join tenants tn on tn.id = t.tenant_id "
                     "join branding b on b.tenant_id = t.tenant_id where t.id = :t"
                 ),
@@ -79,7 +80,11 @@ async def state(conn, g: Guest) -> dict:
         .all()
     )
     return {
-        "restaurant": {"name": r["restaurant"], "primary_color": r["primary_color"]},
+        "restaurant": {
+            "name": r["restaurant"],
+            "primary_color": r["primary_color"],
+            "logo_url": logo_url(r["tenant_id"], r["logo_updated_at"]),
+        },
         "table": {"label": r["label"], "section": r["section"]},
         "orders": [
             {

@@ -16,6 +16,7 @@ from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
 from ..ratelimit import hit
 from ..schemas import TableAccessIn
+from .workspace import logo_url
 
 router = APIRouter(prefix="/api/v1", tags=["qr"])
 
@@ -33,7 +34,7 @@ async def kit(conn) -> dict:
         (
             await conn.execute(
                 text(
-                    "select t.name, t.table_access, b.primary_color, b.display_font, "
+                    "select t.id tenant_id, t.name, t.table_access, b.primary_color, b.display_font, b.logo_updated_at, "
                     "(select hostname from tenant_domains where kind = 'default' and status = 'active') host "
                     "from tenants t join branding b on b.tenant_id = t.id"
                 )
@@ -56,7 +57,12 @@ async def kit(conn) -> dict:
     )
     base = site_url(t["host"])
     return {
-        "restaurant": {"name": t["name"], "primary_color": t["primary_color"], "display_font": t["display_font"]},
+        "restaurant": {
+            "name": t["name"],
+            "primary_color": t["primary_color"],
+            "display_font": t["display_font"],
+            "logo_url": logo_url(t["tenant_id"], t["logo_updated_at"]),
+        },
         "host": t["host"],
         "menu_url": f"{base}/menu",
         "table_access": t["table_access"],

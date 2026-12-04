@@ -35,7 +35,7 @@ export function QrCard({ kit, kind, table, className }: { kit: QrKit; kind: Kind
     <article className={cn("flex flex-col items-center overflow-hidden rounded-xl border border-black/10 bg-white text-center text-black", className)}
       aria-label={kind === "table" ? `Card for table ${table!.label}` : "Restaurant menu card"} style={{ fontFamily: kit.restaurant.display_font }}>
       <header className="flex w-full items-center justify-center gap-2 px-4 py-3" style={{ background: brand }}>
-        <Monogram name={kit.restaurant.name} color={brand} size={28} className="rounded-full ring-2 ring-white/70" />
+        <Monogram name={kit.restaurant.name} color={brand} logo={kit.restaurant.logo_url} size={28} className="rounded-full ring-2 ring-white/70" />
         <span className="truncate text-base font-bold text-white [text-shadow:0_1px_1px_rgb(0_0_0/0.25)]">{kit.restaurant.name}</span>
       </header>
       <div className="flex flex-1 flex-col items-center px-5 pb-4 pt-4">

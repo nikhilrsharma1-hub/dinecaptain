@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, BellRing, Check, Minus, Plus } from "lucide-react";
+import { AlertTriangle, BellRing, Check, ImagePlus, Minus, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { deriveBrand } from "@/lib/theme";
 import { Button, Field, Input, Spinner } from "@/ui";
-import { api, type Tenant } from "../api";
+import { api, ApiError, type Tenant } from "../api";
+import { Monogram } from "./Monogram";
+import { toast } from "../toast";
 import { useForm } from "../useForm";
 
 const SWATCHES = ["#282c80", "#b4462b", "#0f6e5a", "#8a2a5c", "#1f5f99", "#7a4b12", "#2f3a2f", "#c2185b"];
@@ -33,6 +35,7 @@ export function BrandEditor({ tenant, submitLabel, onSaved }: { tenant: Tenant; 
   return (
     <form onSubmit={onSubmit} noValidate className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
       <div className="grid content-start gap-7">
+        <LogoPicker tenant={tenant} color={f.values.primary_color} onSaved={onSaved} />
         <fieldset>
           <legend className="text-sm font-semibold">Brand colour</legend>
           <p className="mt-1 text-sm text-ink-3">Used for buttons and highlights in your guest app. We keep text on it readable automatically.</p>
@@ -84,6 +87,62 @@ export function BrandEditor({ tenant, submitLabel, onSaved }: { tenant: Tenant; 
 
       <GuestPreview name={tenant.name} vars={brand.vars} serif={f.values.display_font === "Young Serif"} />
     </form>
+  );
+}
+
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+/** Shrinks a picture to at most 512 px on this device, so uploads are small and any odd file is re-drawn as a clean image. */
+async function prepareLogo(file: File): Promise<{ type: string; data: string }> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  // PNG keeps a transparent background; photos become WebP, which is much smaller.
+  const type = file.type === "image/png" ? "image/png" : "image/webp";
+  for (const quality of [0.9, 0.75, 0.6]) {
+    const blob: Blob | null = await new Promise((done) => canvas.toBlob(done, type, quality));
+    if (blob && blob.size <= 250_000) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { type: blob.type || type, data: btoa(bin) };
+    }
+  }
+  throw new Error("too_large");
+}
+
+function LogoPicker({ tenant, color, onSaved }: { tenant: Tenant; color: string; onSaved: () => Promise<void> | void }) {
+  const [busy, setBusy] = useState(false);
+  const logo = tenant.branding.logo_url;
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!LOGO_TYPES.includes(file.type)) { toast("Choose a PNG, JPEG or WebP picture.", "crit"); return; }
+    setBusy(true);
+    try {
+      await api("/tenant/branding/logo", { method: "PUT", body: await prepareLogo(file) });
+      await onSaved();
+      toast("Logo saved");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "That picture couldn't be used. Try a smaller PNG or JPEG.", "crit");
+    } finally { setBusy(false); }
+  };
+  return (
+    <fieldset>
+      <legend className="text-sm font-semibold">Logo</legend>
+      <p className="mt-1 text-sm text-ink-3">Shown to guests, on printed table cards and on bills. A square picture works best.</p>
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <Monogram name={tenant.name} color={color} logo={logo} size={64} className="rounded-xl border" />
+        <label className={cn("inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border px-4 text-sm font-semibold hover:bg-surface-3 focus-within:ring-2 focus-within:ring-brand", busy && "pointer-events-none opacity-60")}>
+          {busy ? <Spinner /> : <ImagePlus size={16} aria-hidden />}{logo ? "Change logo" : "Upload logo"}
+          <input type="file" accept={LOGO_TYPES.join(",")} className="sr-only" disabled={busy} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
+        {logo && <Button type="button" variant="secondary" icon={<Trash2 size={16} aria-hidden />} disabled={busy}
+          onClick={async () => { setBusy(true); try { await api("/tenant/branding/logo", { method: "DELETE" }); await onSaved(); toast("Logo removed"); } finally { setBusy(false); } }}>Remove</Button>}
+      </div>
+    </fieldset>
   );
 }
 

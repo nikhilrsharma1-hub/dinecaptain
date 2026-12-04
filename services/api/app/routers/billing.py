@@ -14,6 +14,7 @@ from ..deps import MANAGERS, Principal, current_principal
 from ..errors import ApiError, not_found
 from ..schemas import DiscountIn, PaymentIn, ReasonIn, RefundIn, ShiftCloseIn, ShiftOpenIn
 from .floor import current_outlet
+from .workspace import logo_url
 
 router = APIRouter(prefix="/api/v1", tags=["billing"])
 
@@ -110,7 +111,7 @@ async def receipt(bill_id: uuid.UUID, p: Principal = Depends(current_principal))
             (
                 await conn.execute(
                     text(
-                        "select b.session_id, coalesce(t.label, 'Takeaway ' || ss.pickup_code) table_label, tn.name restaurant, o.name outlet, o.address, br.receipt_header "
+                        "select b.session_id, coalesce(t.label, 'Takeaway ' || ss.pickup_code) table_label, tn.name restaurant, o.name outlet, o.address, br.receipt_header, b.tenant_id, br.logo_updated_at "
                         "from bills b left join dining_tables t on t.id = b.table_id join dining_sessions ss on ss.id = b.session_id join tenants tn on tn.id = b.tenant_id "
                         "join outlets o on o.id = b.outlet_id join branding br on br.tenant_id = b.tenant_id where b.id = :b and b.status <> 'void'"
                     ),
@@ -122,7 +123,9 @@ async def receipt(bill_id: uuid.UUID, p: Principal = Depends(current_principal))
         )
         if r is None:
             raise not_found("Bill not found.")
-        return {k: v for k, v in r.items() if k != "session_id"} | {"bill": await billing.bill_view(conn, r["session_id"])}
+        logo = logo_url(r["tenant_id"], r["logo_updated_at"])
+        hidden = ("session_id", "tenant_id", "logo_updated_at")
+        return {k: v for k, v in r.items() if k not in hidden} | {"logo_url": logo, "bill": await billing.bill_view(conn, r["session_id"])}
 
 
 # ---------- till shifts ----------

@@ -59,7 +59,7 @@ export interface OnboardingStep { step: string; status: "not_started" | "in_prog
 export interface Onboarding { steps: OnboardingStep[]; done: number; total: number }
 export interface Tenant {
   id: string; name: string; slug: string; restaurant_type: string | null; status: string; table_access: TableAccess;
-  branding: { primary_color: string; display_font: string; receipt_header: string | null; show_endorsement: boolean };
+  branding: { primary_color: string; display_font: string; receipt_header: string | null; show_endorsement: boolean; logo_url: string | null };
   domains: { hostname: string; kind: string; status: string }[];
 }
 export interface Outlet { id: string; name: string; address: string | null; timezone: string }
@@ -145,7 +145,7 @@ export interface Desk {
   tables: { id: string; opened_at: string; table_id: string; label: string; bill: Bill }[];
   shift: TillShift | null; closed?: TillShift; can: { pay: boolean; approve: boolean }; now: string;
 }
-export interface Receipt { table_label: string; restaurant: string; outlet: string; address: string | null; receipt_header: string | null; bill: Bill }
+export interface Receipt { table_label: string; restaurant: string; outlet: string; address: string | null; receipt_header: string | null; logo_url: string | null; bill: Bill }
 export interface DailyReport extends Takings {
   day: string; timezone: string; bills: number; billed_paise: number; average_bill_paise: number; discounts_paise: number; refunds_paise: number;
   orders: number; visits: number; avg_prep_seconds: number | null; tasks: number; avg_ack_seconds: number | null; escalated: number;
@@ -157,7 +157,7 @@ export interface Briefing { headline: string; lines: OperatorLine[]; generated_a
 export interface Timeline { events: { at: string; level: Level; text: string }[]; now: string }
 export type TaskKind = "call_waiter" | "water" | "bill" | "serve" | "clean" | "other" | "greet";
 export interface GuestState {
-  restaurant: { name: string; primary_color: string };
+  restaurant: { name: string; primary_color: string; logo_url?: string | null };
   table: { label: string; section: string };
   orders: LiveOrder[];
   requests: { kind: TaskKind; status: "open" | "acked"; created_at: string }[];
@@ -228,7 +228,7 @@ export interface DnsSteps {
 export type TableAccess = "guest_starts" | "staff_opens";
 export interface QrTable { id: string; label: string; seats: number; url: string }
 export interface QrKit {
-  restaurant: { name: string; primary_color: string; display_font: string }; host: string; menu_url: string;
+  restaurant: { name: string; primary_color: string; display_font: string; logo_url?: string | null }; host: string; menu_url: string;
   table_access: TableAccess; sections: { id: string; name: string; tables: QrTable[] }[];
 }
 

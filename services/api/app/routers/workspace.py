@@ -1,6 +1,9 @@
+import base64
+import binascii
 import json
+import uuid
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -10,10 +13,22 @@ from ..db import tx
 from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
 from ..ratelimit import hit
-from ..schemas import BrandingPatch, OnboardingPatch, OutletIn, TenantPatch
+from ..schemas import BrandingPatch, LogoIn, OnboardingPatch, OutletIn, TenantPatch
 from ..tenancy import ONBOARDING_STEPS
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
+
+# The browser re-encodes the logo (at most 512 px) before upload; the server still checks what it stores.
+LOGO_MAX = 256 * 1024
+LOGO_MAGIC = {"image/png": (b"\x89PNG\r\n\x1a\n",), "image/jpeg": (b"\xff\xd8\xff",), "image/webp": (b"RIFF",)}
+
+
+def logo_url(tenant_id, updated_at) -> str | None:
+    """Public address of a restaurant's logo; the timestamp makes a new upload a new address (long cache)."""
+    if updated_at is None:
+        return None
+    return f"/api/v1/public/logo/{tenant_id}?v={int(updated_at.timestamp())}"
+
 
 # Steps that have a working screen in this release; the rest open in later phases.
 LIVE_STEPS = {"profile", "brand", "floors", "cameras", "mapping", "staff", "menu", "kitchen", "applications"}
@@ -56,7 +71,11 @@ async def get_tenant(p: Principal = Depends(current_principal)):
             .one()
         )
         b = (
-            (await conn.execute(text("select primary_color, display_font, receipt_header, show_endorsement from branding")))
+            (
+                await conn.execute(
+                    text("select primary_color, display_font, receipt_header, show_endorsement, logo_updated_at from branding")
+                )
+            )
             .mappings()
             .one()
         )
@@ -65,7 +84,8 @@ async def get_tenant(p: Principal = Depends(current_principal)):
             .mappings()
             .all()
         )
-    return {**t, "branding": dict(b), "domains": [dict(x) for x in d]}
+    brand = {k: v for k, v in b.items() if k != "logo_updated_at"} | {"logo_url": logo_url(tid, b["logo_updated_at"])}
+    return {**t, "branding": brand, "domains": [dict(x) for x in d]}
 
 
 @router.patch("/tenant")
@@ -90,6 +110,54 @@ async def patch_branding(body: BrandingPatch, p: Principal = Depends(current_pri
             await conn.execute(text(f"update branding set {sets}, updated_at = now()"), fields)  # noqa: S608
             await audit(conn, tid, p.user_id, "branding.updated", None, fields)
     return await get_tenant(p)
+
+
+@router.put("/tenant/branding/logo")
+async def put_logo(body: LogoIn, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    try:
+        data = base64.b64decode(body.data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError(422, "validation_error", "That picture couldn't be read.", {"logo": "Choose a PNG, JPEG or WebP picture."}) from None
+    if not data or len(data) > LOGO_MAX:
+        raise ApiError(422, "validation_error", "That picture is too large.", {"logo": "Use a picture under 256 KB."})
+    if not data.startswith(LOGO_MAGIC[body.type]) or (body.type == "image/webp" and data[8:12] != b"WEBP"):
+        raise ApiError(
+            422, "validation_error", "That file isn't the picture type it claims to be.", {"logo": "Choose a PNG, JPEG or WebP picture."}
+        )
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(
+            text("update branding set logo = :l, logo_type = :t, logo_updated_at = now(), updated_at = now()"), {"l": data, "t": body.type}
+        )
+        await audit(conn, tid, p.user_id, "branding.logo_set", None, {"type": body.type, "bytes": len(data)})
+    return await get_tenant(p)
+
+
+@router.delete("/tenant/branding/logo")
+async def delete_logo(p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(text("update branding set logo = null, logo_type = null, logo_updated_at = null, updated_at = now()"))
+        await audit(conn, tid, p.user_id, "branding.logo_removed", None)
+    return await get_tenant(p)
+
+
+@router.get("/public/logo/{tenant_id}")
+async def public_logo(tenant_id: uuid.UUID):
+    """A restaurant's logo for guest pages, printed cards and bills. Served as the exact stored type, never sniffed."""
+    async with tx() as conn:
+        r = (await conn.execute(text("select logo, logo_type from app.tenant_logo(:t)"), {"t": tenant_id})).first()
+    if r is None:
+        raise ApiError(404, "not_found", "No logo.")
+    return Response(
+        bytes(r.logo),
+        media_type=r.logo_type,
+        headers={
+            "cache-control": "public, max-age=31536000, immutable",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "default-src 'none'",
+        },
+    )
 
 
 @router.get("/outlets")

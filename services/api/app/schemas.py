@@ -112,6 +112,11 @@ class DomainIn(In):
     hostname: str = Field(min_length=1, max_length=260)
 
 
+class LogoIn(In):
+    type: Literal["image/png", "image/jpeg", "image/webp"]
+    data: str = Field(min_length=8, max_length=360_000)  # base64 of at most 256 KB
+
+
 class BrandingPatch(In):
     primary_color: str | None = None
     display_font: Literal["Plus Jakarta Sans", "Young Serif"] | None = None
