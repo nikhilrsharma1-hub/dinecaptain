@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Bell, BellRing, Brush, Cctv, Check, ChefHat, Droplets, Hand, LayoutGrid, LogOut, MessageSquare, Plus, Receipt, Search, Smartphone, Users, Utensils, Volume2, VolumeX, WifiOff } from "lucide-react";
+import { Bell, BellRing, Brush, Cctv, Check, ChefHat, Droplets, Hand, LayoutGrid, LogOut, MessageSquare, Mic, Plus, Receipt, Search, Smartphone, Users, Utensils, Volume2, VolumeX, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmt } from "@/lib/money";
 import { mmss } from "@/lib/time";
@@ -13,6 +13,7 @@ import { useSession } from "../session";
 import { toast } from "../toast";
 import { addLine, cartCount, cartTotal, findItem, ITEM_STATUS, ItemSheet, needsChoice, optionNames, setQty, Stepper, TASK_LABEL, unitPrice, type CartLine } from "./order";
 import { ReasonDialog } from "./Billing";
+import { listenOnce, parseOrder, speechSupported } from "@/lib/voice";
 import { PushCard } from "../components/PushCard";
 import { newKey, useLive, useTick } from "./useLive";
 
@@ -314,6 +315,26 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
   const items = useMemo(() => (menu?.categories ?? []).flatMap((c) => c.items).filter((i) => !q.trim() || i.name.toLowerCase().includes(q.trim().toLowerCase())), [menu, q]);
   const qtyOf = (id: string) => cart.filter((l) => l.item_id === id).reduce((a, l) => a + l.qty, 0);
   const add = (it: LiveMenuItem) => (needsChoice(it) ? setOpen(it) : setCart((c) => addLine(c, { item_id: it.id, qty: 1, option_ids: [], note: "" })));
+  const [listening, setListening] = useState<null | (() => void)>(null);
+  const voice = async () => {
+    if (listening) { listening(); return; }
+    const all = (menu?.categories ?? []).flatMap((c) => c.items).filter((i) => i.available !== false);
+    const l = listenOnce();
+    setListening(() => l.stop);
+    try {
+      const text = await l.result;
+      if (!text.trim()) { toast("Didn't hear anything. Tap the mic and say, for example: two paneer tikka and one butter naan.", "crit"); return; }
+      const { lines, missed } = parseOrder(text, all);
+      const simple = lines.filter((h) => !needsChoice(h.item));
+      setCart((c) => simple.reduce((acc, h) => addLine(acc, { item_id: h.item.id, qty: h.qty, option_ids: [], note: "" }), c));
+      const choice = lines.find((h) => needsChoice(h.item));
+      if (choice) setOpen(choice.item);
+      const got = lines.map((h) => `${h.qty} × ${h.item.name}`).join(", ");
+      toast(`${got ? `Added ${got}.` : "No dishes recognised."}${choice ? ` Choose options for ${choice.item.name}.` : ""}${missed.length ? ` Didn't catch: ${missed.join(", ")}.` : ""}`, got ? undefined : "crit");
+    } catch (e) {
+      toast(e instanceof Error && e.message === "not-allowed" ? "Allow the microphone for this site to order by voice." : "Voice input stopped. Try again.", "crit");
+    } finally { setListening(null); }
+  };
   const send = async () => {
     setBusy(true);
     try {
@@ -341,8 +362,15 @@ function QuickOrder({ board, tableId, setTable, onSent }: { board: Board; tableI
         <label className="relative block">
           <span className="sr-only">Find a dish</span>
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-2" aria-hidden />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a dish" className="h-11 w-full rounded-xl border bg-surface pl-9 pr-3 text-md outline-none focus:border-brand" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a dish" className={cn("h-11 w-full rounded-xl border bg-surface pl-9 text-md outline-none focus:border-brand", speechSupported() ? "pr-12" : "pr-3")} />
+          {speechSupported() && (
+            <button type="button" onClick={() => void voice()} aria-pressed={!!listening} aria-label={listening ? "Stop listening" : "Order by voice"} title="Order by voice"
+              className={cn("absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg", listening ? "animate-pulse bg-crit text-white" : "text-ink-2 hover:bg-surface-3")}>
+              <Mic size={18} aria-hidden />
+            </button>
+          )}
         </label>
+        {listening && <p role="status" className="text-sm font-semibold text-crit">Listening… say the dishes, e.g. “two paneer tikka and one butter naan”. Tap the mic to finish.</p>}
       </div>
       <ul className="divide-y bg-surface">
         {items.map((it) => {
