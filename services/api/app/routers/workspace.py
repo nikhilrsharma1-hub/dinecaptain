@@ -9,11 +9,11 @@ from sqlalchemy.exc import IntegrityError
 
 from ..audit import audit
 from ..config import get_settings
-from ..db import tx
+from ..db import OUTLET, tx
 from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
 from ..ratelimit import hit
-from ..schemas import BrandingPatch, LogoIn, OnboardingPatch, OutletIn, TenantPatch
+from ..schemas import BrandingPatch, CopyMenuIn, LogoIn, OnboardingPatch, OutletIn, TenantPatch
 from ..tenancy import ONBOARDING_STEPS
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
@@ -170,6 +170,124 @@ async def outlets(p: Principal = Depends(current_principal)):
             .all()
         )
     return [dict(r) for r in rows]
+
+
+@router.post("/outlets", status_code=201)
+async def add_outlet(body: OutletIn, p: Principal = Depends(current_principal)):
+    """A new branch. Owners and managers can work in it at once; staff are added to it from Staff."""
+    tid = p.require_role(*MANAGERS)
+    OUTLET.set(None)  # this works across branches
+    try:
+        async with tx(tid, p.user_id) as conn:
+            oid = (
+                await conn.execute(
+                    text("insert into outlets (tenant_id, name, address, timezone) values (:t, :n, :a, :tz) returning id"),
+                    {"t": tid, "n": body.name, "a": body.address, "tz": body.timezone},
+                )
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "insert into outlet_memberships (tenant_id, outlet_id, user_id) select :t, :o, user_id from tenant_memberships "
+                    "where status = 'active' and role in ('owner', 'manager') on conflict do nothing"
+                ),
+                {"t": tid, "o": oid},
+            )
+            await audit(conn, tid, p.user_id, "outlet.added", str(oid), {"name": body.name})
+    except IntegrityError:
+        raise ApiError(
+            422, "validation_error", "Some fields need attention.", {"name": "You already have a branch with this name."}
+        ) from None
+    return {"id": oid, "outlets": await outlets(p)}
+
+
+@router.post("/outlets/{outlet_id}/copy-menu")
+async def copy_menu(outlet_id: uuid.UUID, body: CopyMenuIn, p: Principal = Depends(current_principal)):
+    """Copy another branch's kitchen stations and menu (dishes, prices, options) into this one, unpublished.
+
+    The new branch can change prices or dishes afterwards and publishes when ready."""
+    tid = p.require_role(*MANAGERS)
+    if body.from_outlet_id == outlet_id:
+        raise ApiError(422, "validation_error", "Choose a different branch to copy from.")
+    OUTLET.set(None)
+    async with tx(tid, p.user_id) as conn:
+        found = (
+            await conn.execute(
+                text("select count(*) from outlets where id = any(:ids) and archived_at is null"), {"ids": [outlet_id, body.from_outlet_id]}
+            )
+        ).scalar_one()
+        if found != 2:
+            raise ApiError(404, "not_found", "Branch not found.")
+        if (
+            await conn.execute(text("select 1 from menu_categories where outlet_id = :o and archived_at is null limit 1"), {"o": outlet_id})
+        ).first():
+            raise ApiError(409, "menu_exists", "This branch already has a menu. Copy only into a branch with an empty menu.")
+        # Stations by name (reuse one the branch already has).
+        await conn.execute(
+            text(
+                "insert into stations (tenant_id, outlet_id, name) select :t, :to, s.name from stations s where s.outlet_id = :from and s.archived_at is null "
+                "and not exists (select 1 from stations x where x.outlet_id = :to and x.archived_at is null and lower(x.name) = lower(s.name))"
+            ),
+            {"t": tid, "to": outlet_id, "from": body.from_outlet_id},
+        )
+        cats = (
+            await conn.execute(
+                text("select id, name, sort from menu_categories where outlet_id = :f and archived_at is null"), {"f": body.from_outlet_id}
+            )
+        ).all()
+        items_copied = 0
+        for c in cats:
+            new_cat = (
+                await conn.execute(
+                    text("insert into menu_categories (tenant_id, outlet_id, name, sort) values (:t, :o, :n, :s) returning id"),
+                    {"t": tid, "o": outlet_id, "n": c.name, "s": c.sort},
+                )
+            ).scalar_one()
+            items = (
+                (await conn.execute(text("select * from menu_items where category_id = :c and archived_at is null"), {"c": c.id}))
+                .mappings()
+                .all()
+            )
+            for it in items:
+                station = None
+                if it["station_id"]:
+                    station = (
+                        await conn.execute(
+                            text(
+                                "select x.id from stations x join stations s on lower(s.name) = lower(x.name) "
+                                "where s.id = :s and x.outlet_id = :o and x.archived_at is null limit 1"
+                            ),
+                            {"s": it["station_id"], "o": outlet_id},
+                        )
+                    ).scalar()
+                new_item = (
+                    await conn.execute(
+                        text(
+                            "insert into menu_items (tenant_id, category_id, name, description, price_paise, tax_bps, diet, allergens, station_id, prep_minutes, available, sort) "
+                            "values (:t, :c, :n, :d, :p, :tax, :diet, :al, :st, :prep, :av, :so) returning id"
+                        ),
+                        {"t": tid, "c": new_cat, "n": it["name"], "d": it["description"], "p": it["price_paise"], "tax": it["tax_bps"], "diet": it["diet"],
+                         "al": it["allergens"], "st": station, "prep": it["prep_minutes"], "av": it["available"], "so": it["sort"]},
+                    )
+                ).scalar_one()  # fmt: skip
+                items_copied += 1
+                for g in (await conn.execute(text("select * from modifier_groups where item_id = :i"), {"i": it["id"]})).mappings().all():
+                    new_g = (
+                        await conn.execute(
+                            text(
+                                "insert into modifier_groups (tenant_id, item_id, name, min_select, max_select, sort) values (:t, :i, :n, :mi, :ma, :so) returning id"
+                            ),
+                            {"t": tid, "i": new_item, "n": g["name"], "mi": g["min_select"], "ma": g["max_select"], "so": g["sort"]},
+                        )
+                    ).scalar_one()
+                    await conn.execute(
+                        text(
+                            "insert into modifier_options (tenant_id, group_id, name, price_delta_paise, sort) "
+                            "select :t, :g, name, price_delta_paise, sort from modifier_options where group_id = :old"
+                        ),
+                        {"t": tid, "g": new_g, "old": g["id"]},
+                    )
+        await audit(conn, tid, p.user_id, "outlet.menu_copied", str(outlet_id), {"from": str(body.from_outlet_id), "items": items_copied})
+    return {"categories": len(cats), "items": items_copied}
 
 
 @router.patch("/outlets/{outlet_id}")

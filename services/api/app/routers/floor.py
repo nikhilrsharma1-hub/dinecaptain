@@ -18,8 +18,24 @@ SIZE = {"square": (96, 96), "round": (96, 96), "rect": (160, 96)}
 
 
 async def current_outlet(conn) -> uuid.UUID:
-    """Phase 2 works on the restaurant's first outlet; the outlet switcher arrives with multi-outlet."""
-    return (await conn.execute(text("select id from outlets where archived_at is null order by created_at limit 1"))).scalar_one()
+    """The branch this request works in: the session's chosen branch, or the only one.
+
+    An owner looking at "all branches" of a restaurant with several must pick one before working on the floor,
+    the menu or the kitchen, so nothing lands in the wrong branch.
+    """
+    r = (
+        await conn.execute(
+            text(
+                "select app.outlet_id() chosen, (select count(*) from outlets where archived_at is null) total, "
+                "(select id from outlets where archived_at is null order by created_at limit 1) first"
+            )
+        )
+    ).one()
+    if r.chosen:
+        return r.chosen
+    if r.total > 1:
+        raise ApiError(409, "choose_branch", "Choose a branch first (top of the screen).")
+    return r.first
 
 
 def dup(field: str, msg: str) -> ApiError:

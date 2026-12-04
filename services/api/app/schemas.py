@@ -76,6 +76,10 @@ class ChangePasswordIn(In):
     new_password: str = Field(min_length=1, max_length=200)
 
 
+class BranchIn(In):
+    outlet_id: uuid.UUID | None = None
+
+
 class SwitchIn(In):
     tenant_id: uuid.UUID
 
@@ -138,6 +142,10 @@ class OutletIn(In):
     name: str = Field(min_length=1, max_length=80)
     address: str | None = Field(default=None, max_length=300)
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
+
+
+class CopyMenuIn(In):
+    from_outlet_id: uuid.UUID
 
 
 class OnboardingPatch(In):

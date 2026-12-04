@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Armchair, BarChart3, BookOpen, Building2, CalendarClock, Cctv, ChefHat, ChevronsUpDown, Contact, Gift, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, ShoppingBag, Smartphone, Sparkles, Sun, TrendingUp, Users, Wallet, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { BranchSwitcher } from "./Branches";
 import { Avatar, Logo } from "@/ui";
 import { ROLE_LABEL } from "../api";
 import { useSession } from "../session";
@@ -78,7 +79,7 @@ export function AppLayout() {
             <MenuIcon size={20} />
           </button>
           <span className="truncate text-sm font-bold lg:hidden">{me.active?.name}</span>
-          <div className="ml-auto flex items-center gap-1"><ThemeButton /><UserMenu /></div>
+          <div className="ml-auto flex items-center gap-1"><BranchSwitcher /><ThemeButton /><UserMenu /></div>
         </header>
         <main id="main" className="min-w-0 flex-1"><Outlet /></main>
       </div>

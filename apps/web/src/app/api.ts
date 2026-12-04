@@ -53,6 +53,7 @@ export interface Me {
   workspaces: Workspace[];
   active: null | {
     id: string; name: string; slug: string; restaurant_type: string | null; primary_color: string; display_font: string; host: string; role: Role;
+    branches?: { id: string; name: string }[]; branch_id?: string | null;
   };
 }
 export interface OnboardingStep { step: string; status: "not_started" | "in_progress" | "done" | "skipped"; data: Record<string, unknown>; available: boolean }

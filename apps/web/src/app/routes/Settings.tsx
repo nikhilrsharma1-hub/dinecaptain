@@ -4,6 +4,7 @@ import { LogOut } from "lucide-react";
 import { Alert, Button, Field, Input, PasswordInput, PasswordMeter, Segmented, Select, Spinner, passwordScore } from "@/ui";
 import { api, type Me, type Outlet, type Tenant } from "../api";
 import { BrandEditor } from "../components/BrandEditor";
+import { Branches } from "../components/Branches";
 import { Domains } from "../components/Domains";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
@@ -44,6 +45,7 @@ function RestaurantTab() {
         <ProfileForm key={tenant.data.name} tenant={tenant.data} outlet={outlets.data[0]} submitLabel="Save changes"
           onSaved={async () => { await Promise.all([tenant.reload(), outlets.reload(), load()]); toast("Restaurant details saved"); }} />
       </Panel>
+      <Branches outlets={outlets.data} onChange={async () => { await outlets.reload(); }} />
       <Domains />
     </div>
   );

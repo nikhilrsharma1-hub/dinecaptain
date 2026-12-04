@@ -6,7 +6,7 @@ from fastapi import Depends, Request, Response
 from sqlalchemy import text
 
 from .config import get_settings
-from .db import tx
+from .db import OUTLET, tx
 from .errors import ApiError, forbidden
 from .security import new_token, safe_equal, token_hash
 
@@ -25,6 +25,7 @@ class Principal:
     email: str
     tenant_id: uuid.UUID | None
     role: str | None
+    outlet_id: uuid.UUID | None = None  # the branch this device works in; None = the only branch, or an owner's "all branches"
 
     def require_tenant(self) -> uuid.UUID:
         if self.tenant_id is None:
@@ -92,7 +93,7 @@ async def optional_principal(request: Request) -> Principal | None:
         row = (
             await conn.execute(
                 text(
-                    "select s.id, s.user_id, s.csrf_hash, s.active_tenant_id, s.last_seen_at, u.email "
+                    "select s.id, s.user_id, s.csrf_hash, s.active_tenant_id, s.active_outlet_id, s.last_seen_at, u.email "
                     "from auth.sessions s join auth.users u on u.id = s.user_id "
                     "where s.token_hash = :th and s.revoked_at is null and s.expires_at > now() "
                     "and s.last_seen_at > now() - make_interval(hours => :idle) and u.disabled_at is null"
@@ -108,12 +109,41 @@ async def optional_principal(request: Request) -> Principal | None:
                 raise ApiError(403, "csrf_failed", "Your session check failed. Refresh the page and try again.")
         if datetime.now(UTC) - row.last_seen_at > timedelta(minutes=5):
             await conn.execute(text("update auth.sessions set last_seen_at = now() where id = :id"), {"id": row.id})
-        tenant_id, role = row.active_tenant_id, None
+        tenant_id, role, outlet = row.active_tenant_id, None, None
         if tenant_id is not None:
             role = await role_in(conn, row.user_id, tenant_id)
             if role is None:  # membership removed or disabled since the session started
                 tenant_id = None
-    return Principal(row.user_id, row.id, row.email, tenant_id, role)
+            else:
+                outlet = await branch_for(conn, tenant_id, row.user_id, role, row.active_outlet_id)
+    OUTLET.set((tenant_id, outlet) if tenant_id and outlet else None)
+    return Principal(row.user_id, row.id, row.email, tenant_id, role, outlet)
+
+
+async def allowed_branches(conn, tenant_id: uuid.UUID, user_id: uuid.UUID, role: str) -> list[uuid.UUID]:
+    """Branches this person may work in: every branch for owners and managers, their assigned ones for everyone else."""
+    await conn.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
+    every = [r.id for r in (await conn.execute(text("select id from outlets where archived_at is null order by created_at"))).all()]
+    if role in MANAGERS:
+        return every
+    mine = {
+        r.outlet_id
+        for r in (
+            await conn.execute(text("select outlet_id from outlet_memberships where user_id = :u and status = 'active'"), {"u": user_id})
+        ).all()
+    }
+    return [o for o in every if o in mine] or every[:1]
+
+
+async def branch_for(conn, tenant_id: uuid.UUID, user_id: uuid.UUID, role: str, chosen: uuid.UUID | None) -> uuid.UUID | None:
+    """The branch a request works in. A one-branch restaurant needs no scope at all."""
+    allowed = await allowed_branches(conn, tenant_id, user_id, role)
+    total = (await conn.execute(text("select count(*) from outlets where archived_at is null"))).scalar_one()
+    if total <= 1:
+        return None
+    if chosen in allowed:
+        return chosen
+    return None if role in MANAGERS else (allowed[0] if allowed else None)
 
 
 async def current_principal(p: Principal | None = Depends(optional_principal)) -> Principal:

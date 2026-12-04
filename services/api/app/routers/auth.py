@@ -7,12 +7,23 @@ from sqlalchemy.exc import IntegrityError
 
 from ..audit import audit
 from ..config import get_settings
-from ..db import tx
-from ..deps import Principal, clear_session_cookies, client_ip, create_session, current_principal, optional_principal, role_in
+from ..db import OUTLET, tx
+from ..deps import (
+    MANAGERS,
+    Principal,
+    allowed_branches,
+    branch_for,
+    clear_session_cookies,
+    client_ip,
+    create_session,
+    current_principal,
+    optional_principal,
+    role_in,
+)
 from ..errors import ApiError
 from ..mail import enqueue
 from ..ratelimit import hit
-from ..schemas import ChangePasswordIn, ForgotIn, LoginIn, ProfileIn, ResetIn, SignupIn, SwitchIn
+from ..schemas import BranchIn, ChangePasswordIn, ForgotIn, LoginIn, ProfileIn, ResetIn, SignupIn, SwitchIn
 from ..security import hash_password, new_token, password_problem, token_hash, verify_password
 from ..tenancy import bootstrap_tenant, free_slug, slugify
 
@@ -49,7 +60,12 @@ async def me_payload(user_id: uuid.UUID, tenant_id: uuid.UUID | None, role: str 
                 .mappings()
                 .one()
             )
-            active = {**t, "role": role}
+            branches = (
+                (await conn.execute(text("select id, name from outlets where archived_at is null order by created_at"))).mappings().all()
+            )
+            scope = OUTLET.get()
+            chosen = scope[1] if scope and scope[0] == tenant_id else None
+            active = {**t, "role": role, "branches": [dict(b) for b in branches], "branch_id": chosen}
     admin = get_settings().is_platform_admin(u.email)
     return {"user": dict(u._mapping) | {"platform_admin": admin}, "workspaces": [dict(w) for w in ws], "active": active}
 
@@ -147,8 +163,29 @@ async def switch(body: SwitchIn, p: Principal = Depends(current_principal)):
         role = await role_in(conn, p.user_id, body.tenant_id)
         if role is None:
             raise ApiError(404, "not_found", "Restaurant not found.")
-        await conn.execute(text("update auth.sessions set active_tenant_id = :t where id = :id"), {"t": body.tenant_id, "id": p.session_id})
+        await conn.execute(
+            text("update auth.sessions set active_tenant_id = :t, active_outlet_id = null where id = :id"),
+            {"t": body.tenant_id, "id": p.session_id},
+        )
+        branch = await branch_for(conn, body.tenant_id, p.user_id, role, None)
+    OUTLET.set((body.tenant_id, branch) if branch else None)
     return await me_payload(p.user_id, body.tenant_id, role)
+
+
+@router.post("/branch")
+async def choose_branch(body: BranchIn, p: Principal = Depends(current_principal)):
+    """Work in one branch on this device, or (owners and managers) see all branches together."""
+    tid = p.require_tenant()
+    async with tx() as conn:
+        allowed = await allowed_branches(conn, tid, p.user_id, p.role or "")
+        if body.outlet_id is None and p.role not in MANAGERS:
+            raise ApiError(403, "forbidden", "Choose your branch.")
+        if body.outlet_id is not None and body.outlet_id not in allowed:
+            raise ApiError(404, "not_found", "Branch not found.")
+        await conn.execute(text("update auth.sessions set active_outlet_id = :o where id = :id"), {"o": body.outlet_id, "id": p.session_id})
+        branch = await branch_for(conn, tid, p.user_id, p.role or "", body.outlet_id)
+    OUTLET.set((tid, branch) if branch else None)
+    return await me_payload(p.user_id, tid, p.role)
 
 
 @router.post("/forgot", status_code=202)
