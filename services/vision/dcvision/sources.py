@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import cv2
+import numpy as np
 
 # Ask FFmpeg for TCP (more reliable than UDP through routers) and to give up on a dead camera after 5 s.
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|timeout;5000000")
@@ -47,14 +48,23 @@ def check_address(url: str, network: str) -> None:
 class Source:
     """Yields frames until the stream ends or breaks. The caller reconnects."""
 
-    def __init__(self, kind: str, url: str, network: str, fixtures: Path | None):
+    PICTURE_WAIT = 20.0  # seconds without a new connector picture before the camera counts as unreachable
+
+    def __init__(self, kind: str, url: str, network: str, fixtures: Path | None, picture=None):
         self.kind, self.url, self.network, self.fixtures = kind, url, network, fixtures
+        self.picture = picture  # for kind "picture": fetches (jpeg, captured_at) from DineCaptain
+        self.last_stamp = ""
         self.cap = None
         self.clip_fps = 0.0
         self.started = 0.0
         self.n = 0
 
     def open(self) -> None:
+        if self.kind == "picture":
+            if self.picture is None:
+                raise SourceError("This worker can't read pictures sent by a site connector.")
+            self.started, self.n = time.time(), 0
+            return
         if self.kind == "fixture":
             if self.fixtures is None:
                 raise SourceError("This worker wasn't started with a folder of test clips (--fixtures).")
@@ -71,7 +81,23 @@ class Source:
             raise SourceError("The camera didn't answer.")
         self.started, self.n = time.time(), 0
 
+    def _read_picture(self) -> Frame:
+        """Wait for a newer picture from the site connector (they arrive about once a second)."""
+        deadline = time.time() + self.PICTURE_WAIT
+        while time.time() < deadline:
+            got = self.picture(self.url)
+            if got and got[1] != self.last_stamp:
+                image = cv2.imdecode(np.frombuffer(got[0], np.uint8), cv2.IMREAD_COLOR)
+                if image is not None:
+                    self.last_stamp = got[1]
+                    self.n += 1
+                    return Frame(image, time.time(), self.n - 1)
+            time.sleep(0.4)
+        raise SourceError("No new picture from the site connector. Check it is running at the restaurant.")
+
     def read(self) -> Frame:
+        if self.kind == "picture":
+            return self._read_picture()
         ok, image = self.cap.read()
         if not ok and self.kind == "fixture":  # loop the clip
             self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)

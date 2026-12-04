@@ -129,7 +129,9 @@ def create_app() -> FastAPI:
         request.state.request_id = rid[:64]
         structlog.contextvars.bind_contextvars(request_id=request.state.request_id)
         # Writes must be JSON: a cross-site HTML form can't send that without a CORS preflight.
-        if request.method in UNSAFE and request.headers.get("content-length", "0") != "0":
+        # One exception: site connectors post camera pictures as JPEG, with a bearer token (no cookies, so no CSRF risk).
+        picture = request.url.path.startswith("/api/v1/connector/frames/") and request.headers.get("content-type", "") == "image/jpeg"
+        if request.method in UNSAFE and request.headers.get("content-length", "0") != "0" and not picture:
             if not request.headers.get("content-type", "").startswith("application/json"):
                 return JSONResponse(
                     {

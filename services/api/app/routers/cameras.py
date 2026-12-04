@@ -397,6 +397,18 @@ async def current_worker(authorization: str = Header(default="")) -> Worker:
     raise ApiError(401, "unauthorized", "This worker token isn't valid. It may have been revoked.")
 
 
+@router.get("/vision/frames/{camera_id}")
+async def worker_frame(camera_id: uuid.UUID, w: Worker = Depends(current_worker)):
+    """The newest picture of a connector camera for the cloud worker."""
+    async with tx(w.tenant_id) as conn:
+        f = await media.latest_frame(conn, camera_id)
+    if f is None:
+        raise ApiError(404, "no_picture", "No recent picture from this camera.")
+    return Response(
+        bytes(f.jpeg), media_type="image/jpeg", headers={"x-captured-at": f.captured_at.isoformat(), "cache-control": "no-store"}
+    )
+
+
 @router.get("/vision/config")
 async def worker_config(w: Worker = Depends(current_worker)):
     """Everything the worker needs: which streams to read and where each table sits in the picture."""
@@ -427,9 +439,10 @@ async def worker_config(w: Worker = Depends(current_worker)):
     out = []
     for c in cams:
         if c["source_kind"] == "connector":
-            if not media.enabled():
-                continue  # relayed cameras need the cloud media server
-            url, kind, network = media.worker_stream(c["id"]), "rtsp", "onsite"  # read from the media server, inside the cloud
+            if media.enabled():
+                url, kind, network = media.worker_stream(c["id"]), "rtsp", "onsite"  # video relayed through the cloud media server
+            else:
+                url, kind, network = media.frame_path(c["id"]), "picture", "onsite"  # pictures sent over HTTPS by the connector
         else:
             url, kind, network = streams.unseal(c["stream_enc"]), c["source_kind"], c["network"]
         if url is None:

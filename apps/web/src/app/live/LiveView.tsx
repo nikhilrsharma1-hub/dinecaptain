@@ -6,7 +6,43 @@ import { Dialog } from "../components/Dialog";
 interface LiveLink { hls_path: string; expires_in: number; relay_status: string }
 
 /** Watch one relayed camera live. The link is good for ten minutes and every view is recorded in the audit log. */
-export function LiveView({ camera, onClose }: { camera: Camera; onClose: () => void }) {
+export function LiveView({ camera, picture, onClose }: { camera: Camera; picture?: boolean; onClose: () => void }) {
+  if (picture) return <PictureView camera={camera} onClose={onClose} />;
+  return <VideoView camera={camera} onClose={onClose} />;
+}
+
+/** Near-live view from the pictures the site connector sends (about one a second), when video relaying isn't on. */
+function PictureView({ camera, onClose }: { camera: Camera; onClose: () => void }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true, url: string | null = null;
+    const tick = async () => {
+      try {
+        const r = await fetch(`/api/v1/cameras/${camera.id}/frame`, { credentials: "same-origin" });
+        if (!alive) return;
+        if (!r.ok) { setError(r.status === 404 ? "No recent picture from this camera. Check the site connector at the restaurant." : "Couldn't load the picture."); return; }
+        const next = URL.createObjectURL(await r.blob());
+        if (url) URL.revokeObjectURL(url);
+        url = next; setSrc(next); setError(null);
+      } catch { if (alive) setError("Can't reach DineCaptain right now."); }
+    };
+    void tick();
+    const t = window.setInterval(() => void tick(), 1000);
+    return () => { alive = false; window.clearInterval(t); if (url) URL.revokeObjectURL(url); };
+  }, [camera.id]);
+  return (
+    <Dialog open onClose={onClose} title={`${camera.name}, live`} wide footer={<Button onClick={onClose}>Close</Button>}>
+      <div className="relative aspect-video overflow-hidden rounded-lg bg-black">
+        {src ? <img src={src} alt={`Live picture from ${camera.name}`} className="h-full w-full object-contain" /> : !error && <div className="absolute inset-0 grid place-items-center text-white"><span className="flex items-center gap-2 text-sm"><Spinner /> Connecting…</span></div>}
+      </div>
+      {error && <Alert className="mt-4" tone="warn" title={error} />}
+      <p className="mt-3 text-sm text-ink-2">A new picture about every second, sent by the site connector at the restaurant. Only managers and captains can watch.</p>
+    </Dialog>
+  );
+}
+
+function VideoView({ camera, onClose }: { camera: Camera; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);

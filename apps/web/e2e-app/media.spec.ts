@@ -6,8 +6,8 @@ const API = "http://127.0.0.1:8010";
 test("a manager adds a site connector and a camera that comes through it", async ({ page, request }) => {
   await restaurant(page, uid());
   await page.goto("/app/cameras");
-  // This test server has no media server: relaying is off, and the page says so instead of offering live view.
-  await expect(page.getByText("Cloud relaying isn't switched on for this installation yet.")).toBeVisible();
+  // This test server has no media server: connectors send pictures over HTTPS instead, and the page says so.
+  await expect(page.getByText(/about one picture a second/)).toBeVisible();
 
   // ----- a connector token is shown once -----
   await page.getByRole("button", { name: "Add connector" }).click();
@@ -35,7 +35,7 @@ test("a manager adds a site connector and a camera that comes through it", async
   await expect(card.getByText("Through Billing counter PC")).toBeVisible();
   await expect(card.getByText("Waiting for the connector")).toBeVisible();
   await expect(page.getByText("admin:pw")).toHaveCount(0);
-  await expect(card.getByRole("button", { name: "Watch live" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Watch live" })).toHaveCount(1); // near-live from the connector's pictures
 
   // ----- the connector program signs in, gets only its camera, and reports it is relaying -----
   const auth = { authorization: `Bearer ${token}` };

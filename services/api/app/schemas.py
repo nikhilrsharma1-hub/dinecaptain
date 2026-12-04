@@ -961,3 +961,7 @@ class FeaturesIn(In):
 class CloseRestaurantIn(In):
     confirm_name: str = Field(min_length=1, max_length=80)
     reason: str = Field(default="", max_length=300)
+
+
+class PairIn(In):
+    code: str = Field(min_length=8, max_length=12)

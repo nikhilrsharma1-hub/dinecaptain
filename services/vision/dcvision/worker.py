@@ -43,13 +43,21 @@ class Api:
         r.raise_for_status()
         return r.json()
 
+    def picture(self, path: str) -> tuple[bytes, str] | None:
+        """The newest picture of a connector camera (sent over HTTPS by the site connector), or None if none is recent."""
+        r = self.http.get(path)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.content, r.headers.get("x-captured-at", "")
+
 
 class Camera:
     """One camera: a reader thread that keeps only the newest frame, and the table logic for it."""
 
-    def __init__(self, cfg: dict, fixtures: Path | None):
+    def __init__(self, cfg: dict, fixtures: Path | None, picture=None):
         self.id, self.name, self.url = cfg["id"], cfg["name"], cfg["stream_url"]
-        self.source = Source(cfg["source_kind"], cfg["stream_url"], cfg["network"], fixtures)
+        self.source = Source(cfg["source_kind"], cfg["stream_url"], cfg["network"], fixtures, picture=picture)
         self.health = FrameHealth()
         self.latest: Frame | None = None
         self.analysed_at = 0.0
@@ -164,7 +172,7 @@ class Worker:
             if cid in self.cameras:
                 self.cameras[cid].apply(c)
             else:
-                self.cameras[cid] = Camera(c, self.fixtures)
+                self.cameras[cid] = Camera(c, self.fixtures, picture=self.api.picture)
 
     def queue(self, cam: Camera, ob: Observation) -> None:
         if ob.kind not in cam.modules:

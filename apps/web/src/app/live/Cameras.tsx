@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Cctv, Check, Copy, Hand, KeyRound, Pencil, Play, Plus, Router, Server, Trash2, Users } from "lucide-react";
+import { Cctv, Check, Copy, Hand, KeyRound, LayoutGrid, Pencil, Play, Plus, Router, Server, Trash2, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ago, clock } from "@/lib/time";
 import { Alert, Badge, Button, Field, Input, Select, Spinner, type Tone } from "@/ui";
@@ -38,6 +38,7 @@ export function Cameras() {
   const [modal, setModal] = useState<null | "add" | "worker" | "connector" | { edit: Camera }>(null);
   const [token, setToken] = useState<{ value: string; kind: "worker" | "connector" } | null>(null);
   const [watching, setWatching] = useState<Camera | null>(null);
+  const [pairCode, setPairCode] = useState<{ name: string; code: string } | null>(null);
   const d = live.data;
   if (!d) return <Page title="Cameras"><Loading error={live.error} /></Page>;
 
@@ -55,7 +56,8 @@ export function Cameras() {
 
   return (
     <Page title="Cameras" sub="Use the CCTV you already have to notice raised hands and seated guests."
-      action={d.can_manage ? <Button icon={<Plus size={18} aria-hidden />} onClick={() => setModal("add")}>Add camera</Button> : undefined}>
+      action={<div className="flex gap-2">{d.cameras.length > 0 && <Link to="/app/cameras/wall"><Button variant="secondary" icon={<LayoutGrid size={18} aria-hidden />}>Camera wall</Button></Link>}
+        {d.can_manage && <Button icon={<Plus size={18} aria-hidden />} onClick={() => setModal("add")}>Add camera</Button>}</div>}>
       <Alert tone="info" title="Cameras suggest. People decide.">
         A camera's reading is an estimate. It can send staff to check a table. It never opens, closes or bills a table, and it does nothing until a manager has confirmed its table areas.
       </Alert>
@@ -119,7 +121,7 @@ export function Cameras() {
                   </fieldset>
                   <div className="mt-4 flex flex-wrap gap-3">
                     <Link to={`/app/cameras/${c.id}`}><Button variant={c.zones.length > 0 && c.mapping_checked_at ? "secondary" : "primary"}>{c.zones.length === 0 ? "Draw table areas" : c.mapping_checked_at ? "Table areas" : "Check and confirm areas"}</Button></Link>
-                    {c.source_kind === "connector" && d.media.live && <Button variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => setWatching(c)}>Watch live</Button>}
+                    {c.source_kind === "connector" && <Button variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => setWatching(c)}>Watch live</Button>}
                     {d.can_manage && <Button variant="secondary" onClick={() => void send(`/cameras/${c.id}`, { method: "PATCH", body: { enabled: !c.enabled } }, c.enabled ? "Camera paused" : "Camera switched on")}>{c.enabled ? "Pause" : "Switch on"}</Button>}
                   </div>
                 </div>
@@ -153,7 +155,7 @@ export function Cameras() {
 
         <Panel title="Site connectors" sub="Brings cameras on the restaurant's private network to the cloud, sending outward only. It runs no AI, so any small computer will do."
           footer={d.can_manage ? <Button variant="secondary" icon={<Router size={16} aria-hidden />} onClick={() => setModal("connector")}>Add connector</Button> : undefined}>
-          {!d.media.live && <p className="mb-3 text-sm text-ink-2">Cloud relaying isn't switched on for this installation yet. Cameras can still be read by a worker at the restaurant.</p>}
+          {!d.media.live && <p className="mb-3 text-sm text-ink-2">The connector sends about one picture a second from each camera over ordinary HTTPS, so nothing needs opening on the restaurant's router.</p>}
           {d.connectors.length === 0 ? <p className="text-md text-ink-2">No connector. Use one when you want the cameras read in the cloud, or watched live from anywhere, without a worker at the restaurant.</p> : (
             <ul className="-my-2 divide-y">
               {d.connectors.map((x) => (
@@ -163,6 +165,10 @@ export function Cameras() {
                     <p className="truncate text-base font-bold">{x.name}</p>
                     <p className="text-sm text-ink-2">{x.online ? "Connected" : x.last_seen_at ? `Last heard from ${ago(live.age(x.last_seen_at))}` : "Never connected"}{x.version && ` · version ${x.version}`} · {d.cameras.filter((c) => c.connector_id === x.id).length} cameras</p>
                   </div>
+                  {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Pair ${x.name}`} onClick={async () => {
+                    try { const r = await api<{ code: string }>(`/vision/connectors/${x.id}/pair-code`, { method: "POST" }); setPairCode({ name: x.name, code: r.code }); }
+                    catch (e) { toast(e instanceof ApiError ? e.message : "Couldn't make a code.", "crit"); }
+                  }}>Pair</Button>}
                   {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Revoke ${x.name}`} onClick={async () => {
                     if (await confirmAsk({ title: `Revoke ${x.name}?`, body: "Its token stops working at once and its cameras stop being relayed. Remove or move those cameras afterwards.", cta: "Revoke", danger: true }))
                       await send(`/vision/connectors/${x.id}`, { method: "DELETE" }, "Connector revoked");
@@ -192,7 +198,14 @@ export function Cameras() {
       {modal === "worker" && <WorkerDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "worker" }); }} />}
       {modal === "connector" && <ConnectorDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "connector" }); }} />}
       {token && <TokenDialog token={token.value} kind={token.kind} publishReady={d.media.publish_ready} onClose={() => setToken(null)} />}
-      {watching && <LiveView camera={watching} onClose={() => setWatching(null)} />}
+      {watching && <LiveView camera={watching} picture={!d.media.live} onClose={() => setWatching(null)} />}
+      {pairCode && (
+        <Dialog open onClose={() => setPairCode(null)} title={`Pair ${pairCode.name}`} footer={<Button onClick={() => setPairCode(null)}>Done</Button>}>
+          <p className="text-sm text-ink-2">On the restaurant computer, run the connector once with this code. It works once, for 15 minutes.</p>
+          <p className="my-4 text-center font-mono text-3xl font-black tracking-widest" aria-label="Pairing code">{pairCode.code}</p>
+          <code className="block rounded-md bg-surface-2 px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]">python3 dcconnector.py --api {window.location.origin} --pair {pairCode.code}</code>
+        </Dialog>
+      )}
     </Page>
   );
 }

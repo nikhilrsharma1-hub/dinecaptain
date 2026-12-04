@@ -13,6 +13,7 @@ Tokens are kept under 64 characters because RTSP clients (ffmpeg) truncate long 
 import base64
 import hashlib
 import hmac
+import secrets
 import time
 import uuid
 from urllib.parse import parse_qs
@@ -24,10 +25,11 @@ from .. import live, streams
 from ..audit import audit
 from ..config import get_settings
 from ..db import tx
-from ..deps import MANAGERS, Principal, current_principal
+from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
 from ..events import emit
-from ..schemas import ConnectorBeatIn, ConnectorIn
+from ..ratelimit import hit
+from ..schemas import ConnectorBeatIn, ConnectorIn, PairIn
 from ..security import new_token, token_hash
 
 router = APIRouter(prefix="/api/v1", tags=["media"])
@@ -245,3 +247,125 @@ async def live_view(camera_id: uuid.UUID, p: Principal = Depends(current_princip
         "expires_in": READ_TTL,
         "relay_status": cam.relay_status,
     }
+
+
+# --- Pictures over HTTPS (no open ports) ----------------------------------------------------------------------------
+
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I
+PAIR_MINUTES = 15
+FRAME_MAX = 600_000
+FRESH_SECONDS = 15
+
+
+def _code() -> str:
+    raw = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(8))
+    return f"{raw[:4]}-{raw[4:]}"
+
+
+def _clean(code: str) -> str:
+    return "".join(ch for ch in code.upper() if ch in PAIR_ALPHABET)
+
+
+@router.post("/vision/connectors/{connector_id}/pair-code")
+async def pair_code(connector_id: uuid.UUID, p: Principal = Depends(current_principal)):
+    """A short code (valid 15 minutes) to type into the connector on site, instead of copying a long token."""
+    tid = p.require_role(*MANAGERS)
+    code = _code()
+    async with tx(tid, p.user_id) as conn:
+        r = await conn.execute(
+            text(
+                "update site_connectors set pair_code_hash = :h, pair_expires_at = now() + make_interval(mins => :m) where id = :c and revoked_at is null"
+            ),
+            {"h": token_hash(_clean(code)), "m": PAIR_MINUTES, "c": connector_id},
+        )
+        if r.rowcount == 0:
+            raise ApiError(404, "not_found", "Connector not found.")
+        await audit(conn, tid, p.user_id, "connector.pair_code", str(connector_id))
+    return {"code": code, "expires_in": PAIR_MINUTES * 60}
+
+
+@router.post("/connector/pair")
+async def pair(body: PairIn, request: Request):
+    """The connector exchanges the typed code for its own token (shown to it once). The code works once."""
+    hit("connector_pair", client_ip(request), 10, 900)
+    async with tx() as conn:
+        c = (
+            await conn.execute(text("select id, tenant_id from app.connector_by_pair_code(:h)"), {"h": token_hash(_clean(body.code))})
+        ).first()
+    if c is None:
+        raise ApiError(404, "invalid_code", "That code is wrong or has expired. Make a new one in DineCaptain (Cameras, Site connectors).")
+    token = "dcc_" + new_token()
+    async with tx(c.tenant_id) as conn:
+        await conn.execute(
+            text(
+                "update site_connectors set token_hash = :t, pair_code_hash = null, pair_expires_at = null, last_seen_at = now() where id = :c"
+            ),
+            {"t": token_hash(token), "c": c.id},
+        )
+        await audit(conn, c.tenant_id, None, "connector.paired", str(c.id))
+    return {"token": token}
+
+
+@router.post("/connector/frames/{camera_id}", status_code=204)
+async def put_frame(camera_id: uuid.UUID, request: Request, c: Connector = Depends(current_connector)):
+    """The latest picture of one of this connector's cameras (JPEG body). Only the newest is kept."""
+    body = await request.body()
+    if not body.startswith(b"\xff\xd8") or len(body) > FRAME_MAX:
+        raise ApiError(422, "validation_error", "Send one JPEG picture under 600 KB.")
+    w = h = None
+    try:  # JPEG size from its first SOF marker, without decoding the picture
+        i = 2
+        while i < len(body) - 9:
+            if body[i] != 0xFF:
+                break
+            marker, size = body[i + 1], int.from_bytes(body[i + 2 : i + 4], "big")
+            if marker in (0xC0, 0xC1, 0xC2):
+                h, w = int.from_bytes(body[i + 5 : i + 7], "big"), int.from_bytes(body[i + 7 : i + 9], "big")
+                break
+            i += 2 + size
+    except (IndexError, ValueError):
+        pass
+    async with tx(c.tenant_id) as conn:
+        ok = (
+            await conn.execute(
+                text("select 1 from cameras where id = :id and connector_id = :c and archived_at is null"), {"id": camera_id, "c": c.id}
+            )
+        ).first()
+        if ok is None:
+            raise ApiError(404, "not_found", "This camera doesn't belong to this connector.")
+        await conn.execute(
+            text(
+                "insert into camera_frames (camera_id, tenant_id, jpeg, width, height, captured_at) values (:id, :t, :j, :w, :h, now()) "
+                "on conflict (camera_id) do update set jpeg = excluded.jpeg, width = excluded.width, height = excluded.height, "
+                "captured_at = excluded.captured_at, updated_at = now()"
+            ),
+            {"id": camera_id, "t": c.tenant_id, "j": body, "w": w, "h": h},
+        )
+    return Response(status_code=204)
+
+
+async def latest_frame(conn, camera_id: uuid.UUID):
+    return (
+        await conn.execute(
+            text("select jpeg, captured_at from camera_frames where camera_id = :id and captured_at > now() - make_interval(secs => :s)"),
+            {"id": camera_id, "s": FRESH_SECONDS},
+        )
+    ).first()
+
+
+@router.get("/cameras/{camera_id}/frame")
+async def camera_frame(camera_id: uuid.UUID, p: Principal = Depends(current_principal)):
+    """The newest picture from a connector camera, for the near-live view and the camera wall (leads only)."""
+    tid = p.require_role(*live.LEADS)
+    async with tx(tid, p.user_id) as conn:
+        f = await latest_frame(conn, camera_id)
+    if f is None:
+        raise ApiError(404, "no_picture", "No recent picture from this camera. Check the site connector.")
+    return Response(
+        bytes(f.jpeg), media_type="image/jpeg", headers={"x-captured-at": f.captured_at.isoformat(), "cache-control": "no-store"}
+    )
+
+
+def frame_path(camera_id) -> str:
+    """Where the cloud worker reads a connector camera's pictures (with its own worker token)."""
+    return f"/vision/frames/{camera_id}"

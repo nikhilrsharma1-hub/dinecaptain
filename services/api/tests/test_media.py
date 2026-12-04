@@ -107,3 +107,45 @@ async def test_live_view_links(client, new_client, monkeypatch):
     other = new_client()
     await restaurant(other)
     assert (await other.get(f"/api/v1/cameras/{cam['id']}/live")).status_code == 404
+
+
+async def test_pair_by_code_and_send_pictures(client, new_client):
+    await restaurant(client)
+    made = (await client.post("/api/v1/vision/connectors", json={"name": "Counter PC"})).json()
+    code = (await client.post(f"/api/v1/vision/connectors/{made['id']}/pair-code")).json()["code"]
+    assert len(code) == 9 and code[4] == "-"
+    anon = new_client()
+    assert (await anon.post("/api/v1/connector/pair", json={"code": "ZZZZ-ZZZZ"})).status_code == 404
+    token = (await anon.post("/api/v1/connector/pair", json={"code": code.lower().replace("-", " ")})).json()["token"]
+    assert token.startswith("dcc_")
+    assert (await anon.post("/api/v1/connector/pair", json={"code": code})).status_code == 404  # works once
+    cam = await add_camera(client, name="Patio", source_kind="connector", connector_id=made["id"], stream_url="rtsp://192.168.1.64/s1")
+
+    conn = new_client()
+    conn.headers["authorization"] = f"Bearer {token}"
+    # A minimal JPEG: start marker, a frame header saying 640x360, end marker (the API reads the size, it doesn't decode).
+    pic = b"\xff\xd8" + b"\xff\xc0\x00\x11\x08\x01\x68\x02\x80\x03" + b"\x00" * 9 + b"\xff\xd9"
+    assert (
+        await conn.post(f"/api/v1/connector/frames/{cam['id']}", content=b"not a jpeg", headers={"content-type": "image/jpeg"})
+    ).status_code == 422
+    assert (
+        await conn.post(f"/api/v1/connector/frames/{cam['id']}", content=pic, headers={"content-type": "text/plain"})
+    ).status_code == 415
+    assert (
+        await conn.post(f"/api/v1/connector/frames/{cam['id']}", content=pic, headers={"content-type": "image/jpeg"})
+    ).status_code == 204
+
+    # Without the media server, the cloud worker reads the pictures; a lead sees the near-live picture.
+    w, _ = await worker(client, new_client)
+    cfg = next(c for c in (await w.get("/api/v1/vision/config")).json()["cameras"] if c["id"] == cam["id"])
+    assert cfg["source_kind"] == "picture" and cfg["stream_url"] == f"/vision/frames/{cam['id']}"
+    got = await w.get("/api/v1" + cfg["stream_url"])  # the worker adds its /api/v1 base
+    assert got.status_code == 200 and got.content == pic and got.headers["x-captured-at"]
+    assert (await client.get(f"/api/v1/cameras/{cam['id']}/frame")).content == pic
+    waiter, _ = await join(client, new_client, "waiter")
+    assert (await waiter.get(f"/api/v1/cameras/{cam['id']}/frame")).status_code == 403
+    # Another connector can't post pictures for this camera.
+    other = (await client.post("/api/v1/vision/connectors", json={"name": "Other"})).json()
+    o = new_client()
+    o.headers["authorization"] = f"Bearer {other['token']}"
+    assert (await o.post(f"/api/v1/connector/frames/{cam['id']}", content=pic, headers={"content-type": "image/jpeg"})).status_code == 404

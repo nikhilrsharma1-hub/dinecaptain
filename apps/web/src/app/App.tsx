@@ -23,6 +23,7 @@ import { AdminPage } from "./routes/Admin";
 import { ReservePage } from "./routes/Reserve";
 import { Incidents } from "./routes/Incidents";
 import { PrivacyPage, TermsPage } from "./routes/Legal";
+import { CameraWall } from "./live/CameraWall";
 import { OffersPage } from "./routes/Offers";
 import { GrowthHubPage } from "./routes/GrowthHub";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
@@ -165,6 +166,7 @@ const router = createBrowserRouter([
           { path: "menu", element: <Menu /> },
           { path: "live", element: <RequireWorkspace only="leads"><LiveFloor /></RequireWorkspace> },
           { path: "cameras", element: <RequireWorkspace only="leads"><Cameras /></RequireWorkspace> },
+          { path: "cameras/wall", element: <RequireWorkspace only="leads"><CameraWall /></RequireWorkspace> },
           { path: "cameras/:cameraId", element: <RequireWorkspace only="leads"><CameraAreas /></RequireWorkspace> },
           { path: "operator", element: <RequireWorkspace only="leads"><Operator /></RequireWorkspace> },
           { path: "billing", element: <RequireWorkspace only="desk"><Billing /></RequireWorkspace> },
