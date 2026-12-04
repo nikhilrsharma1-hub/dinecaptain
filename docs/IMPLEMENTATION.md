@@ -245,3 +245,16 @@ Modelled on SAI's S0–S3 tiers (read from SAI's docs; nothing in SAI changed).
 Known limits:
 - YOLOX and the pose model have not been run on real weights or footage yet; a benchmark needs the official weights downloaded.
 - Connectors at restaurants can publish only once the media server's RTSP(S) port is opened on the host firewall and `MEDIA_PUBLISH_URL` is set. Until then relaying works only inside the server (tested), and live view needs a relayed camera.
+
+## Launch features (done, 2026-12-04)
+
+- [x] Restaurant logo (migration 0013): uploaded in Branding, re-encoded on the device to at most 512 px, stored in the database (≤256 KB, PNG/JPEG/WebP checked by signature), served publicly with its exact type and a long cache; shown in the guest app, on QR cards and on bills.
+- [x] Kitchen tickets (KOT) on receipt printers: print one ticket, or auto-print each new ticket once per device and station; 58 mm, 80 mm or A4. Bills get the same paper choice. A USB/network receipt printer installed as a normal printer works; Chrome with `--kiosk-printing` prints without the dialog.
+- [x] Reception (migration 0014): bookings (a table held for a time, overlap refused), walk-in waiting list with quoted wait, "table ready" via a WhatsApp link from the host's own phone, seating opens the table's dining session.
+- [x] Staff push notifications (migration 0015): Web Push (RFC 8291/8292) written on `cryptography`; tasks and escalations queue in the same transaction and the scheduler sends within seconds; only browser push services are contacted; dead subscriptions are removed. Needs `DC_VAPID_PRIVATE_KEY`. iPhone: add to Home Screen first (manifest added).
+- [x] Platform admin (migration 0016): `/admin` for `DC_PLATFORM_ADMINS` emails: every restaurant's set-up and 7-day activity, suspend or reactivate (staff of a suspended restaurant lose access at once).
+- [x] Branches (migration 0017): a restrictive row-level policy scopes branch tables to the session's branch (`app.outlet_id`); owners can view all branches but must pick one to change anything; staff work in their assigned branches; add a branch, copy a menu (stations, dishes, options) into it. Customers, loyalty, offers and stock are shared.
+- [x] Voice ordering for waiters: the browser turns speech into text; dishes and quantities (English or Hindi numbers, misheard names) are matched to the menu on the phone.
+- [x] Server health (migration 0018): disk, load and database size on `/admin`; push alert to platform admins when the disk passes 85% or load stays high.
+
+Known limits: menu import from PDF/photo, online payments and off-server backups are deliberately left out for now (owner decision 2026-12-04). Inventory is shared across branches.
