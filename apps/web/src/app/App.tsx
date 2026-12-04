@@ -22,6 +22,7 @@ import { Reception } from "./routes/Reception";
 import { AdminPage } from "./routes/Admin";
 import { ReservePage } from "./routes/Reserve";
 import { Incidents } from "./routes/Incidents";
+import { PrivacyPage, TermsPage } from "./routes/Legal";
 import { OffersPage } from "./routes/Offers";
 import { GrowthHubPage } from "./routes/GrowthHub";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
@@ -35,7 +36,7 @@ import { Menu } from "./routes/Menu";
 import { Overview } from "./routes/Overview";
 import { ForgotPassword, ResetPassword } from "./routes/Recover";
 import { Settings } from "./routes/Settings";
-import { SetupBrand, SetupIndex, SetupProfile } from "./routes/Setup";
+import { SetupBilling, SetupBrand, SetupGoLive, SetupIndex, SetupOperator, SetupProfile } from "./routes/Setup";
 import { Signup } from "./routes/Signup";
 import { Staff } from "./routes/Staff";
 import { api } from "./api";
@@ -150,6 +151,9 @@ const router = createBrowserRouter([
             { path: "setup", element: <SetupIndex /> },
             { path: "setup/profile", element: <SetupProfile /> },
             { path: "setup/brand", element: <SetupBrand /> },
+            { path: "setup/billing", element: <SetupBilling /> },
+            { path: "setup/eoperator", element: <SetupOperator /> },
+            { path: "setup/golive", element: <SetupGoLive /> },
             { path: "staff", element: <Staff /> },
             { path: "floor", element: <Floor /> },
             { path: "qr", element: <QrKitPage /> },
@@ -175,6 +179,8 @@ const router = createBrowserRouter([
       { path: "app/qr/print", element: <RequireWorkspace managers><QrPrintPage /></RequireWorkspace> },
       { path: "menu", element: <MenuPage /> },
       { path: "reserve", element: <ReservePage /> },
+      { path: "terms", element: <TermsPage /> },
+      { path: "privacy", element: <PrivacyPage /> },
       { path: "order", element: <TakeawayOrderPage /> },
       { path: "pickup/:token", element: <PickupStatusPage /> },
       { path: "rewards", element: <RewardsPage /> },

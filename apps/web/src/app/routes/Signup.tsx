@@ -14,7 +14,7 @@ export function Signup() {
   const setMe = useSession((s) => s.set);
   const [step, setStep] = useState<1 | 2>(1);
   const [slugTouched, setSlugTouched] = useState(false);
-  const f = useForm({ full_name: "", email: "", password: "", restaurant_name: "", slug: "", restaurant_type: "", accept_terms: false });
+  const f = useForm({ full_name: "", email: "", password: "", confirm_password: "", restaurant_name: "", slug: "", restaurant_type: "", accept_terms: false });
   const [domain, setDomain] = useState("dinecaptain.app");
   useEffect(() => { api<{ base_domain: string }>("/public/config").then((c) => setDomain(c.base_domain)).catch(() => undefined); }, []);
   const slug = slugTouched ? f.values.slug : slugify(f.values.restaurant_name);
@@ -25,6 +25,7 @@ export function Signup() {
       full_name: v.full_name.trim().length >= 2 ? undefined : "Tell us your name.",
       email: /^\S+@\S+\.\S+$/.test(v.email) ? undefined : "Enter a valid email address.",
       password: passwordScore(v.password).score >= 3 ? undefined : passwordScore(v.password).label || "Choose a password.",
+      confirm_password: v.confirm_password === v.password ? undefined : "The two passwords don't match.",
     }),
   );
 
@@ -32,7 +33,7 @@ export function Signup() {
     async (v) => {
       const me = await api<Me>("/auth/signup", {
         // An address the person typed is used as is; an auto-suggested one may get a number added if it is taken.
-        body: { ...v, slug: slugTouched ? slug || null : null, restaurant_type: v.restaurant_type || null },
+        body: { ...Object.fromEntries(Object.entries(v).filter(([k]) => k !== "confirm_password")), slug: slugTouched ? slug || null : null, restaurant_type: v.restaurant_type || null },
       }).catch((e) => {
         if (["full_name", "email", "password"].some((k) => k in (e.fields ?? {}))) setStep(1);
         throw e;
@@ -78,6 +79,9 @@ export function Signup() {
               </div>
             )}
           </Field>
+          <Field label="Confirm password" name="confirm_password" error={f.errors.confirm_password}>
+            {(p) => <PasswordInput {...p} autoComplete="new-password" value={f.values.confirm_password} onChange={(e) => f.set("confirm_password", e.target.value)} />}
+          </Field>
           <Button type="submit" size="lg" block>Continue <ArrowRight size={18} aria-hidden /></Button>
         </form>
       ) : (
@@ -109,7 +113,7 @@ export function Signup() {
             <label className="flex cursor-pointer items-start gap-3 text-base text-ink-2">
               <input id="f-accept_terms" type="checkbox" checked={f.values.accept_terms} onChange={(e) => f.set("accept_terms", e.target.checked)}
                 aria-invalid={!!f.errors.accept_terms} className="mt-0.5 h-5 w-5 shrink-0 rounded accent-[hsl(var(--brand))]" />
-              <span>I agree to the DineCaptain terms of service and privacy policy.</span>
+              <span>I agree to the DineCaptain <a href="/terms" target="_blank" className="font-semibold text-brand underline">terms of service</a> and <a href="/privacy" target="_blank" className="font-semibold text-brand underline">privacy policy</a>.</span>
             </label>
             {f.errors.accept_terms && <p className="pl-8 text-sm font-medium text-crit">{f.errors.accept_terms}</p>}
           </div>

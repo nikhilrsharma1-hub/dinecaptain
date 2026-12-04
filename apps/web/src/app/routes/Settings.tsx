@@ -6,6 +6,7 @@ import { api, type Me, type Outlet, type Tenant } from "../api";
 import { BrandEditor } from "../components/BrandEditor";
 import { Branches } from "../components/Branches";
 import { OpeningHours, ServiceRules } from "../components/ServiceSettings";
+import { DataAndClosure, Devices, Features } from "../components/PlatformSettings";
 import { Domains } from "../components/Domains";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
@@ -50,6 +51,8 @@ function RestaurantTab() {
       <ServiceRules />
       <Branches outlets={outlets.data} onChange={async () => { await outlets.reload(); }} />
       <Domains />
+      <Features tenant={tenant.data} onSaved={async () => { await Promise.all([tenant.reload(), load()]); }} />
+      <DataAndClosure tenant={tenant.data} />
     </div>
   );
 }
@@ -110,6 +113,7 @@ function AccountTab() {
       </Panel>
 
       <PushCard />
+      <Devices />
 
       <Panel title="Password">
         <form onSubmit={savePw} noValidate className="grid gap-5">

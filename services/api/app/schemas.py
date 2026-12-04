@@ -942,3 +942,22 @@ class IncidentIn(In):
 
 class IncidentResolveIn(In):
     resolution: str = Field(min_length=3, max_length=1000)
+
+
+class FeaturesIn(In):
+    features: dict[str, bool]
+
+    @field_validator("features")
+    @classmethod
+    def _known(cls, v: dict[str, bool]) -> dict[str, bool]:
+        from .features import FEATURES
+
+        bad = [k for k in v if k not in FEATURES]
+        if bad:
+            raise ValueError(f"Unknown feature: {bad[0]}")
+        return v
+
+
+class CloseRestaurantIn(In):
+    confirm_name: str = Field(min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=300)

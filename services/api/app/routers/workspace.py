@@ -1,18 +1,29 @@
 import json
 import uuid
+from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .. import images, live
+from .. import features, images, live
 from ..audit import audit
 from ..config import get_settings
 from ..db import OUTLET, tx
 from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
 from ..ratelimit import hit
-from ..schemas import BrandingPatch, CopyMenuIn, LogoIn, OnboardingPatch, OutletIn, ServiceRulesIn, TenantPatch
+from ..schemas import (
+    BrandingPatch,
+    CloseRestaurantIn,
+    CopyMenuIn,
+    FeaturesIn,
+    LogoIn,
+    OnboardingPatch,
+    OutletIn,
+    ServiceRulesIn,
+    TenantPatch,
+)
 from ..tenancy import ONBOARDING_STEPS
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
@@ -30,13 +41,31 @@ def logo_url(tenant_id, updated_at) -> str | None:
 
 
 # Steps that have a working screen in this release; the rest open in later phases.
-LIVE_STEPS = {"profile", "brand", "floors", "cameras", "mapping", "staff", "menu", "kitchen", "applications"}
+LIVE_STEPS = {
+    "profile",
+    "brand",
+    "floors",
+    "cameras",
+    "mapping",
+    "staff",
+    "menu",
+    "kitchen",
+    "billing",
+    "applications",
+    "eoperator",
+    "golive",
+}
 # A step can only be marked done once the thing it sets up really exists.
 READY = {
     "floors": ("select 1 from dining_tables where archived_at is null limit 1", "Add at least one table first."),
     "menu": ("select 1 from menu_versions limit 1", "Publish your menu first."),
     "kitchen": ("select 1 from stations where archived_at is null limit 1", "Add at least one kitchen station first."),
     "applications": ("select 1 from dining_tables where archived_at is null limit 1", "Add tables first, so there are codes to print."),
+    "golive": (
+        "select 1 where exists (select 1 from menu_versions) and exists (select 1 from dining_tables where archived_at is null) "
+        "and exists (select 1 from stations where archived_at is null)",
+        "Publish a menu, add tables and a kitchen station first.",
+    ),
 }
 
 
@@ -65,7 +94,7 @@ async def get_tenant(p: Principal = Depends(current_principal)):
     tid = p.require_tenant()
     async with tx(tid, p.user_id) as conn:
         t = (
-            (await conn.execute(text("select id, name, slug, restaurant_type, status, table_access, created_at from tenants")))
+            (await conn.execute(text("select id, name, slug, restaurant_type, status, table_access, created_at, features from tenants")))
             .mappings()
             .one()
         )
@@ -84,7 +113,8 @@ async def get_tenant(p: Principal = Depends(current_principal)):
             .all()
         )
     brand = {k: v for k, v in b.items() if k != "logo_updated_at"} | {"logo_url": logo_url(tid, b["logo_updated_at"])}
-    return {**t, "branding": brand, "domains": [dict(x) for x in d]}
+    feats = features.effective(t["restaurant_type"], t["features"])
+    return {**{k: v for k, v in t.items() if k != "features"}, "features": feats, "branding": brand, "domains": [dict(x) for x in d]}
 
 
 @router.patch("/tenant")
@@ -156,6 +186,76 @@ async def outlets(p: Principal = Depends(current_principal)):
             .all()
         )
     return [dict(r) for r in rows]
+
+
+@router.put("/tenant/features")
+async def put_features(body: FeaturesIn, p: Principal = Depends(current_principal)):
+    """Switch parts of the app on or off for this restaurant (menus and screens follow)."""
+    tid = p.require_role("owner")
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(text("update tenants set features = cast(:f as jsonb)"), {"f": json.dumps(body.features)})
+        await audit(conn, tid, p.user_id, "tenant.features", None, body.features)
+    return await get_tenant(p)
+
+
+EXPORT_TABLES = (
+    "outlets",
+    "sections",
+    "dining_tables",
+    "stations",
+    "menu_categories",
+    "menu_items",
+    "modifier_groups",
+    "modifier_options",
+    "dining_sessions",
+    "orders",
+    "order_items",
+    "bills",
+    "payments",
+    "refunds",
+    "customers",
+    "loyalty_transactions",
+    "reservations",
+    "feedback",
+    "incidents",
+    "ingredients",
+    "stock_movements",
+    "suppliers",
+)
+SKIP_COLS = {"photo", "logo", "token_hash", "stream_enc", "qr_token", "secret_enc", "credentials_enc"}
+
+
+@router.get("/tenant/export")
+async def export(p: Principal = Depends(current_principal)):
+    """Everything this restaurant has recorded, as one JSON file (owner only). Secrets and pictures are left out."""
+    tid = p.require_role("owner")
+    OUTLET.set(None)  # every branch
+    out: dict = {"exported_at": datetime.now(UTC).isoformat(), "format": "dinecaptain-export-1"}
+    async with tx(tid, p.user_id) as conn:
+        for table in EXPORT_TABLES:
+            rows = (await conn.execute(text(f"select * from {table}"))).mappings().all()  # noqa: S608 - fixed table names
+            out[table] = [{k: v for k, v in r.items() if k not in SKIP_COLS} for r in rows]
+        out["tenant"] = dict((await conn.execute(text("select id, name, slug, restaurant_type, created_at from tenants"))).mappings().one())
+        await audit(conn, tid, p.user_id, "tenant.exported", None, {"tables": len(EXPORT_TABLES)})
+    body = json.dumps(out, default=str, ensure_ascii=False, indent=1).encode()
+    name = f"dinecaptain-{out['tenant']['slug']}-{datetime.now(UTC):%Y%m%d}.json"
+    return Response(
+        body, media_type="application/json", headers={"content-disposition": f'attachment; filename="{name}"', "cache-control": "no-store"}
+    )
+
+
+@router.post("/tenant/close")
+async def close_restaurant(body: CloseRestaurantIn, p: Principal = Depends(current_principal)):
+    """Close this restaurant: everyone loses access at once, guest links stop working. Data is kept for the retention period,
+    then deleted by DineCaptain; export first if you need a copy."""
+    tid = p.require_role("owner")
+    async with tx(tid, p.user_id) as conn:
+        name = (await conn.execute(text("select name from tenants"))).scalar_one()
+        if body.confirm_name.strip().lower() != name.strip().lower():
+            raise ApiError(422, "validation_error", "Type the restaurant's name exactly to confirm.", {"confirm_name": f"Type: {name}"})
+        await conn.execute(text("update tenants set status = 'closed', closed_at = now(), close_reason = :r"), {"r": body.reason})
+        await audit(conn, tid, p.user_id, "tenant.closed", None, {"reason": body.reason})
+    return {"closed": True}
 
 
 @router.get("/tenant/service-rules")
@@ -326,6 +426,50 @@ async def patch_outlet(outlet_id: str, body: OutletIn, p: Principal = Depends(cu
     return dict(r)
 
 
+@router.get("/onboarding/readiness")
+async def readiness(p: Principal = Depends(current_principal)):
+    """The go-live checklist, from real records: what is ready, what is missing, and where to fix it."""
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+
+        def q(sql):
+            return conn.execute(text(sql))
+
+        menu = (await q("select count(*) from menu_versions")).scalar_one()
+        tables = (await q("select count(*) from dining_tables where archived_at is null and active")).scalar_one()
+        stations = (await q("select count(*) from stations where archived_at is null")).scalar_one()
+        staff = (await q("select count(*) from tenant_memberships where status = 'active' and role <> 'owner'")).scalar_one()
+        shifts = (await q("select count(*) from section_assignments")).scalar_one()
+        orders = (await q("select count(*) from orders")).scalar_one()
+        paid = (await q("select count(*) from bills where status = 'paid'")).scalar_one()
+        custom = (await q("select count(*) from tenant_domains where kind = 'custom' and status = 'active'")).scalar_one()
+        header = (await q("select coalesce(receipt_header, '') <> '' from branding")).scalar()
+
+    def item(key, ok, label, fix, link, required=True):
+        return {"key": key, "ok": bool(ok), "label": label, "fix": fix, "link": link, "required": required}
+
+    checks = [
+        item("menu", menu, "Menu published", "Add dishes and publish your menu.", "/app/menu"),
+        item("tables", tables, f"{tables} tables ready" if tables else "Tables", "Add your tables.", "/app/floor"),
+        item(
+            "kitchen",
+            stations,
+            "Kitchen station set up" if stations else "Kitchen station",
+            "Add at least one kitchen station.",
+            "/app/menu?tab=stations",
+        ),
+        item("staff", staff, f"{staff} team members joined" if staff else "Team", "Invite your waiters and kitchen.", "/app/staff", False),
+        item("shifts", shifts, "Waiters assigned to sections", "Set shifts so calls reach the right waiter.", "/app/staff", False),
+        item("receipt", header, "GSTIN or a header on bills", "Add your GSTIN to the receipt header.", "/app/setup/billing", False),
+        item(
+            "test_order", orders, "A test order went through", "Scan a table code with your phone and place a test order.", "/app/qr", False
+        ),
+        item("test_bill", paid, "A test bill was paid", "Take payment for the test order on Billing.", "/app/billing", False),
+        item("domain", custom, "Your own domain connected", "Optional: connect your own domain.", "/app/settings?tab=restaurant", False),
+    ]
+    return {"checks": checks, "ready": all(c["ok"] for c in checks if c["required"])}
+
+
 @router.get("/onboarding")
 async def onboarding(p: Principal = Depends(current_principal)):
     tid = p.require_tenant()
@@ -358,3 +502,34 @@ async def patch_onboarding(step: str, body: OnboardingPatch, p: Principal = Depe
         )
         await audit(conn, tid, p.user_id, "onboarding.updated", step, {"status": body.status})
     return await onboarding(p)
+
+
+@router.get("/public/manifest.webmanifest")
+async def manifest(request: Request):
+    """The installed app's name, colour and icon follow the restaurant whose address it was opened on."""
+    host = (request.headers.get("host") or "").split(":")[0]
+    async with tx() as conn:
+        t = (await conn.execute(text("select * from app.tenant_manifest(:h)"), {"h": host})).first()
+    name, color, icon = "DineCaptain", "#23266b", None
+    if t:
+        name, color = t.name, t.primary_color
+        icon = logo_url(t.tenant_id, t.logo_updated_at)
+    icons = (
+        [{"src": icon, "sizes": "any", "type": "image/png", "purpose": "any"}]
+        if icon
+        else [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+        ]
+    )
+    body = {
+        "name": name,
+        "short_name": name[:12],
+        "start_url": "/app",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": color,
+        "icons": icons,
+    }
+    return Response(json.dumps(body), media_type="application/manifest+json", headers={"cache-control": "no-store"})

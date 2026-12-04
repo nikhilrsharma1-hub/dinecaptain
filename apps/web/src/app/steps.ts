@@ -9,10 +9,10 @@ export const STEPS: Record<string, { label: string; body: string; icon: typeof B
   staff: { label: "Invite your team", body: "Invite staff, set shifts and who covers each section.", icon: Users },
   menu: { label: "Menu", body: "Dishes, prices, veg marks and modifiers.", icon: UtensilsCrossed },
   kitchen: { label: "Kitchen stations", body: "Route dishes to the right station display.", icon: ChefHat },
-  billing: { label: "Billing and GST", body: "GSTIN, taxes, service charge and receipts.", icon: Receipt, phase: 4 },
+  billing: { label: "Billing and GST", body: "GSTIN on bills, how tax and payments work.", icon: Receipt },
   applications: { label: "QR codes and links", body: "Print table codes and your restaurant code, and connect your own domain.", icon: QrCode },
-  eoperator: { label: "E-Operator", body: "What the AI operator watches and who it alerts.", icon: Sparkles, phase: 3 },
-  golive: { label: "Go live", body: "A final check, then open for service.", icon: Rocket, phase: 4 },
+  eoperator: { label: "E-Operator", body: "How fast calls escalate, late-food alerts and notifications.", icon: Sparkles },
+  golive: { label: "Go live", body: "A final check, then open for service.", icon: Rocket },
 };
 export const STEP_ICON_DONE = ClipboardCheck;
 export const STEP_ICON_LINK = Link2;
@@ -28,4 +28,7 @@ export const STEP_LINK: Record<string, string> = {
   cameras: "/app/cameras",
   mapping: "/app/cameras",
   applications: "/app/qr",
+  billing: "/app/setup/billing",
+  eoperator: "/app/setup/eoperator",
+  golive: "/app/setup/golive",
 };

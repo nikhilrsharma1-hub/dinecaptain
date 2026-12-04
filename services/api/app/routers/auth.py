@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from .. import features
 from ..audit import audit
 from ..config import get_settings
 from ..db import OUTLET, tx
@@ -50,7 +51,7 @@ async def me_payload(user_id: uuid.UUID, tenant_id: uuid.UUID | None, role: str 
                 (
                     await conn.execute(
                         text(
-                            "select t.id, t.name, t.slug, t.restaurant_type, b.primary_color, b.display_font, "
+                            "select t.id, t.name, t.slug, t.restaurant_type, t.features, b.primary_color, b.display_font, "
                             "(select hostname from tenant_domains d where d.kind = 'default' and d.status = 'active' limit 1) host "
                             "from tenants t left join branding b on b.tenant_id = t.id where t.id = :t"
                         ),
@@ -65,7 +66,14 @@ async def me_payload(user_id: uuid.UUID, tenant_id: uuid.UUID | None, role: str 
             )
             scope = OUTLET.get()
             chosen = scope[1] if scope and scope[0] == tenant_id else None
-            active = {**t, "role": role, "branches": [dict(b) for b in branches], "branch_id": chosen}
+            feats = features.effective(t["restaurant_type"], t["features"])
+            active = {
+                **{k: v for k, v in t.items() if k != "features"},
+                "features": feats,
+                "role": role,
+                "branches": [dict(b) for b in branches],
+                "branch_id": chosen,
+            }
     admin = get_settings().is_platform_admin(u.email)
     return {"user": dict(u._mapping) | {"platform_admin": admin}, "workspaces": [dict(w) for w in ws], "active": active}
 
@@ -129,6 +137,40 @@ async def logout(response: Response, p: Principal | None = Depends(optional_prin
         async with tx() as conn:
             await conn.execute(text("update auth.sessions set revoked_at = now() where id = :id"), {"id": p.session_id})
     clear_session_cookies(response)
+
+
+@router.get("/sessions")
+async def my_sessions(p: Principal = Depends(current_principal)):
+    """The devices signed in to this account."""
+    async with tx() as conn:
+        rows = (
+            (
+                await conn.execute(
+                    text(
+                        "select id, user_agent, host(ip) ip, created_at, last_seen_at from auth.sessions "
+                        "where user_id = :u and revoked_at is null and expires_at > now() order by last_seen_at desc"
+                    ),
+                    {"u": p.user_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+    return {"sessions": [dict(r) | {"current": r["id"] == p.session_id} for r in rows]}
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def end_session(session_id: uuid.UUID, p: Principal = Depends(current_principal)):
+    """Sign out one device (not this one: use Sign out for that)."""
+    if session_id == p.session_id:
+        raise ApiError(409, "current_session", "That's this device. Use Sign out instead.")
+    async with tx() as conn:
+        r = await conn.execute(
+            text("update auth.sessions set revoked_at = now() where id = :id and user_id = :u and revoked_at is null"),
+            {"id": session_id, "u": p.user_id},
+        )
+    if r.rowcount == 0:
+        raise ApiError(404, "not_found", "That device isn't signed in.")
 
 
 @router.post("/logout-all", status_code=204)

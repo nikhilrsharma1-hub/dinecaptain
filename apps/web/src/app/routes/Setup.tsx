@@ -1,11 +1,14 @@
 import { Link, useNavigate } from "react-router";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { Badge } from "@/ui";
+import { useState } from "react";
+import { Alert, Badge, Button, Field, Input, Spinner } from "@/ui";
 import { api, type Onboarding, type Outlet, type Tenant } from "../api";
 import { BrandEditor } from "../components/BrandEditor";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
+import { PushCard } from "../components/PushCard";
+import { ServiceRules } from "../components/ServiceSettings";
 import { useSession } from "../session";
 import { STEP_LINK, STEPS } from "../steps";
 import { toast } from "../toast";
@@ -103,3 +106,77 @@ export function SetupBrand() {
 }
 
 export { completeAndGo };
+
+
+/** Billing and GST: the receipt header (GSTIN), and where tax rates and payment methods live. */
+export function SetupBilling() {
+  const nav = useNavigate();
+  const load = useSession((s) => s.load);
+  const tenant = useApi<Tenant>("/tenant");
+  const [header, setHeader] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!tenant.data) return <StepFrame step="billing"><Loading error={tenant.error} /></StepFrame>;
+  const value = header ?? tenant.data.branding.receipt_header ?? "";
+  return (
+    <StepFrame step="billing">
+      <Panel>
+        <div className="grid gap-5">
+          <Field label="Receipt header" name="receipt_header" hint="Printed at the top of every bill. Include your GSTIN and FSSAI number if you have them.">
+            {(p) => <Input {...p} maxLength={200} placeholder="GSTIN 29ABCDE1234F1Z5 · FSSAI 12345678901234" value={value} onChange={(e) => setHeader(e.target.value)} />}
+          </Field>
+          <Alert tone="info" title="How tax works here">Each dish carries its own GST rate (5% by default for restaurants), set when you add the dish in Menu. Bills show tax grouped by rate. Check the rates and invoice details with your accountant.</Alert>
+          <Alert tone="info" title="Payments">Cash, UPI and card are taken at the counter and recorded on the Billing screen; guests can also split a bill by person or by dish. Online payment from the guest's phone needs a payment provider, which isn't connected yet.</Alert>
+          <div className="flex justify-end"><Button size="lg" disabled={busy} icon={busy ? <Spinner /> : undefined} onClick={async () => {
+            setBusy(true);
+            try { await api("/tenant/branding", { method: "PATCH", body: { receipt_header: value.trim() || null } }); await completeAndGo("billing", nav, load); } finally { setBusy(false); }
+          }}>Save and continue</Button></div>
+        </div>
+      </Panel>
+    </StepFrame>
+  );
+}
+
+/** E-Operator: how fast calls escalate and when the kitchen hears about late food, and notifications on this device. */
+export function SetupOperator() {
+  const nav = useNavigate();
+  const load = useSession((s) => s.load);
+  return (
+    <StepFrame step="eoperator">
+      <div className="grid gap-5">
+        <ServiceRules />
+        <PushCard />
+        <Alert tone="info" title="What the E-Operator does">It watches orders, calls, the kitchen and payments, sends each task to the right person, reminds and escalates when nobody answers, and briefs you in plain language on the E-Operator screen. It never closes, bills or changes a table on its own.</Alert>
+        <div className="flex justify-end"><Button size="lg" onClick={() => void completeAndGo("eoperator", nav, load)}>Continue</Button></div>
+      </div>
+    </StepFrame>
+  );
+}
+
+interface Readiness { checks: { key: string; ok: boolean; label: string; fix: string; link: string; required: boolean }[]; ready: boolean }
+
+/** Go live: a final check from real records, then open for service. */
+export function SetupGoLive() {
+  const nav = useNavigate();
+  const load = useSession((s) => s.load);
+  const r = useApi<Readiness>("/onboarding/readiness");
+  if (!r.data) return <StepFrame step="golive"><Loading error={r.error} /></StepFrame>;
+  return (
+    <StepFrame step="golive">
+      <Panel>
+        <ul className="-my-2 divide-y" aria-label="Go-live checklist">
+          {r.data.checks.map((c) => (
+            <li key={c.key} className="flex items-start gap-3 py-3">
+              <span className={cn("mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full", c.ok ? "bg-ok text-ink-inverse" : c.required ? "bg-crit-soft text-crit" : "bg-surface-3 text-ink-3")}>{c.ok ? <Check size={14} aria-hidden /> : "!"}</span>
+              <div className="min-w-0 flex-1"><p className="font-semibold">{c.label}{!c.required && <span className="ml-2 text-xs font-normal text-ink-2">recommended</span>}</p>
+                {!c.ok && <p className="text-sm text-ink-2">{c.fix} <Link to={c.link} className="font-semibold text-brand underline">Go there</Link></p>}</div>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-5 flex items-center justify-end gap-3">
+          {!r.data.ready && <span className="text-sm text-ink-2">Finish the items marked ! first.</span>}
+          <Button size="lg" disabled={!r.data.ready} onClick={() => void completeAndGo("golive", nav, load)}>Open for service</Button>
+        </div>
+      </Panel>
+    </StepFrame>
+  );
+}

@@ -9,25 +9,25 @@ import { useSession } from "../session";
 import { useTheme } from "../theme";
 import { Monogram } from "./Monogram";
 
-const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; managers?: boolean; leads?: boolean; desk?: boolean; floor?: boolean; kitchen?: boolean; stock?: boolean; takeaway?: boolean; reception?: boolean }[] = [
+const MAIN: { to: string; label: string; icon: typeof Radio; end?: boolean; managers?: boolean; leads?: boolean; desk?: boolean; floor?: boolean; kitchen?: boolean; stock?: boolean; takeaway?: boolean; reception?: boolean; feature?: string }[] = [
   { to: "/app", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/app/operator", label: "E-Operator", icon: Sparkles, leads: true },
-  { to: "/app/live", label: "Live floor", icon: Radio, leads: true },
-  { to: "/app/reception", label: "Reception", icon: CalendarClock, reception: true },
+  { to: "/app/live", label: "Live floor", icon: Radio, leads: true, feature: "tables" },
+  { to: "/app/reception", label: "Reception", icon: CalendarClock, reception: true, feature: "reception" },
   { to: "/app/billing", label: "Billing", icon: Wallet, desk: true },
-  { to: "/app/takeaway", label: "Takeaway", icon: ShoppingBag, takeaway: true },
-  { to: "/staff", label: "Waiter app", icon: Smartphone, floor: true },
-  { to: "/kds", label: "Kitchen display", icon: ChefHat, kitchen: true },
+  { to: "/app/takeaway", label: "Takeaway", icon: ShoppingBag, takeaway: true, feature: "takeaway" },
+  { to: "/staff", label: "Waiter app", icon: Smartphone, floor: true, feature: "tables" },
+  { to: "/kds", label: "Kitchen display", icon: ChefHat, kitchen: true, feature: "kitchen" },
   { to: "/app/setup", label: "Setup", icon: ListChecks, managers: true },
-  { to: "/app/floor", label: "Floor plan", icon: Armchair, managers: true },
-  { to: "/app/qr", label: "QR codes", icon: QrCode, managers: true },
+  { to: "/app/floor", label: "Floor plan", icon: Armchair, managers: true, feature: "tables" },
+  { to: "/app/qr", label: "QR codes", icon: QrCode, managers: true, feature: "tables" },
   { to: "/app/menu", label: "Menu", icon: BookOpen },
-  { to: "/app/inventory", label: "Inventory", icon: ReceiptText, stock: true },
-  { to: "/app/cameras", label: "Cameras", icon: Cctv, leads: true },
+  { to: "/app/inventory", label: "Inventory", icon: ReceiptText, stock: true, feature: "inventory" },
+  { to: "/app/cameras", label: "Cameras", icon: Cctv, leads: true, feature: "cameras" },
   { to: "/app/incidents", label: "Incidents", icon: AlertOctagon },
-  { to: "/app/customers", label: "Customers", icon: Contact, managers: true },
-  { to: "/app/offers", label: "Offers", icon: Gift, managers: true },
-  { to: "/app/growth", label: "Growth", icon: TrendingUp, managers: true },
+  { to: "/app/customers", label: "Customers", icon: Contact, managers: true, feature: "loyalty" },
+  { to: "/app/offers", label: "Offers", icon: Gift, managers: true, feature: "loyalty" },
+  { to: "/app/growth", label: "Growth", icon: TrendingUp, managers: true, feature: "loyalty" },
   { to: "/app/staff", label: "Staff", icon: Users, managers: true },
   { to: "/app/reports", label: "Reports", icon: BarChart3, managers: true },
   { to: "/app/settings", label: "Settings", icon: Settings },
@@ -43,7 +43,7 @@ export function AppLayout() {
 
   const nav = (
     <nav aria-label="Workspace" className="flex flex-col gap-0.5 p-3">
-      {MAIN.filter((n) => (!n.managers || isManager) && (!n.leads || isLead) && (!n.desk || isLead || role === "cashier") && (!n.floor || isLead || role === "waiter") && (!n.kitchen || isLead || role === "chef") && (!n.stock || isManager || role === "chef") && (!n.takeaway || isLead || ["waiter", "cashier", "chef"].includes(role ?? "")) && (!n.reception || isLead || ["waiter", "cashier"].includes(role ?? ""))).map(({ to, label, icon: Icon, end }) => (
+      {MAIN.filter((n) => (!n.feature || me.active?.features?.[n.feature] !== false) && (!n.managers || isManager) && (!n.leads || isLead) && (!n.desk || isLead || role === "cashier") && (!n.floor || isLead || role === "waiter") && (!n.kitchen || isLead || role === "chef") && (!n.stock || isManager || role === "chef") && (!n.takeaway || isLead || ["waiter", "cashier", "chef"].includes(role ?? "")) && (!n.reception || isLead || ["waiter", "cashier"].includes(role ?? ""))).map(({ to, label, icon: Icon, end }) => (
         <NavLink key={to} to={to} end={end}
           className={({ isActive }) => cn("group flex h-10 items-center gap-3 rounded-md px-3 text-[13.5px] font-semibold transition",
             isActive ? "bg-brand text-brand-ink" : "text-ink-2 hover:bg-surface-3 hover:text-ink")}>

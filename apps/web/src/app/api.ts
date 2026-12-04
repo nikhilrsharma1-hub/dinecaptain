@@ -53,7 +53,7 @@ export interface Me {
   workspaces: Workspace[];
   active: null | {
     id: string; name: string; slug: string; restaurant_type: string | null; primary_color: string; display_font: string; host: string; role: Role;
-    branches?: { id: string; name: string }[]; branch_id?: string | null;
+    branches?: { id: string; name: string }[]; branch_id?: string | null; features?: Record<string, boolean>;
   };
 }
 export interface OnboardingStep { step: string; status: "not_started" | "in_progress" | "done" | "skipped"; data: Record<string, unknown>; available: boolean }
@@ -62,6 +62,7 @@ export interface Tenant {
   id: string; name: string; slug: string; restaurant_type: string | null; status: string; table_access: TableAccess;
   branding: { primary_color: string; display_font: string; receipt_header: string | null; show_endorsement: boolean; logo_url: string | null };
   domains: { hostname: string; kind: string; status: string }[];
+  features?: Record<string, boolean>;
 }
 export interface Outlet { id: string; name: string; address: string | null; timezone: string; hours?: Record<string, [string, string][]> | null }
 export interface Member { user_id: string; role: Role; status: "active" | "disabled"; full_name: string; email: string; created_at: string }

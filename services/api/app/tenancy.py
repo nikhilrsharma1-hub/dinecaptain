@@ -1,11 +1,13 @@
 """Creating a restaurant workspace: one transaction, scoped to the new tenant from the first insert."""
 
+import json
 import re
 import unicodedata
 import uuid
 
 from sqlalchemy import text
 
+from . import features
 from .config import get_settings
 from .schemas import RESERVED_SLUGS
 
@@ -47,8 +49,10 @@ async def bootstrap_tenant(conn, *, owner: uuid.UUID, name: str, slug: str, rest
     tid = uuid.uuid4()
     await conn.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": str(tid)})
     await conn.execute(
-        text("insert into tenants (id, name, slug, restaurant_type, created_by) values (:id, :n, :s, :rt, :u)"),
-        {"id": tid, "n": name, "s": slug, "rt": restaurant_type, "u": owner},
+        text(
+            "insert into tenants (id, name, slug, restaurant_type, created_by, features) values (:id, :n, :s, :rt, :u, cast(:f as jsonb))"
+        ),
+        {"id": tid, "n": name, "s": slug, "rt": restaurant_type, "u": owner, "f": json.dumps(features.defaults(restaurant_type))},
     )
     await conn.execute(
         text("insert into tenant_domains (tenant_id, hostname, kind, status, verified_at) values (:t, :h, 'default', 'active', now())"),

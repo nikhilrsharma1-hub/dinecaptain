@@ -9,8 +9,9 @@ async def test_branding_and_onboarding(client):
     assert bad.status_code == 422 and "primary_color" in bad.json()["error"]["fields"]
     ob = (await client.patch("/api/v1/onboarding/brand", json={"status": "done"})).json()
     assert next(s for s in ob["steps"] if s["step"] == "brand")["status"] == "done" and ob["done"] == 1
-    r = await client.patch("/api/v1/onboarding/billing", json={"status": "done"})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "step_unavailable"
+    r = await client.patch("/api/v1/onboarding/golive", json={"status": "done"})  # go live: needs a menu, tables and a kitchen first
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_ready"
+    assert (await client.patch("/api/v1/onboarding/nonsense", json={"status": "done"})).status_code in (404, 409, 422)
     r = await client.patch("/api/v1/onboarding/applications", json={"status": "done"})  # QR codes: needs tables first
     assert r.status_code == 409 and r.json()["error"]["code"] == "not_ready"
     assert (await client.patch("/api/v1/onboarding/cameras", json={"status": "skipped"})).status_code == 200

@@ -16,6 +16,7 @@ export async function signUp(page: Page, name: string, email: string, restaurant
   await page.getByLabel("Your full name").fill(name);
   await page.getByLabel("Work email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Confirm password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Restaurant name").fill(restaurant);
   await page.getByLabel(/I agree/).check();
