@@ -94,6 +94,13 @@ export function WaiterApp() {
               <p className="truncate text-xs font-semibold">{ROLE_LABEL[role]} · {me.active!.name}</p>
             </div>
             {!live.online && <span className="flex items-center gap-1 text-xs font-semibold" role="status"><WifiOff size={13} aria-hidden /> Reconnecting</span>}
+            <select aria-label="My availability" value={board.my_availability ?? "on_duty"} className="h-10 rounded-full border-0 bg-white/15 px-3 text-xs font-bold text-brand-ink"
+              onChange={async (e) => {
+                try { await api("/staff/availability", { method: "PUT", body: { availability: e.target.value } }); void live.reload(); toast(e.target.value === "on_duty" ? "You're on duty" : e.target.value === "on_break" ? "On a break: new calls go to your backup" : "You're off: no new calls"); }
+                catch { toast("Couldn't change that. Try again.", "crit"); }
+              }}>
+              <option className="text-ink" value="on_duty">On duty</option><option className="text-ink" value="on_break">On break</option><option className="text-ink" value="off">Off</option>
+            </select>
             <button onClick={() => { const v = !sound; setSound(v); try { localStorage.setItem("dc-sound", v ? "on" : "off"); } catch { /* ignore */ } if (v) chime(); }}
               aria-pressed={sound} aria-label="Sound alerts" title="Sound alerts" className="grid h-10 w-10 place-items-center rounded-full bg-white/15">
               {sound ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />}

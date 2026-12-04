@@ -15,7 +15,7 @@ export interface Reservation {
   status: "booked" | "waiting" | "notified" | "seated" | "cancelled" | "no_show"; created_at: string; notified_at: string | null;
   seated_at: string | null; waited_minutes?: number;
 }
-interface DeskTable { id: string; label: string; seats: number; section: string; occupied: boolean; held_for: { id: string; name: string; party_size: number; starts_at: string } | null }
+interface DeskTable { id: string; label: string; seats: number; section: string; occupied: boolean; needs_reset?: boolean; held_for: { id: string; name: string; party_size: number; starts_at: string } | null }
 export interface ReceptionData {
   date: string; timezone: string; bookings: Reservation[]; waitlist: Reservation[]; tables: DeskTable[];
   counts: { bookings: number; covers: number; waiting: number; waiting_covers: number }; now: string; id?: string;
@@ -129,7 +129,7 @@ export function Reception() {
                 <li key={t.id} className={cn("rounded-lg border p-2 text-center text-sm", t.occupied ? "bg-surface-3 text-ink-2" : t.held_for ? "border-dashed border-info" : "border-ok/60 bg-ok-soft/40")}
                   aria-label={`Table ${t.label}, ${t.occupied ? "occupied" : t.held_for ? `held for ${t.held_for.name}` : "free"}`}>
                   <p className="font-extrabold">{t.label}</p>
-                  <p className="text-xs">{t.occupied ? "Occupied" : t.held_for ? `${t.held_for.name} ${time(t.held_for.starts_at)}` : `Free · ${t.seats}`}</p>
+                  <p className="text-xs">{t.occupied ? "Occupied" : t.needs_reset ? "Being cleared" : t.held_for ? `${t.held_for.name} ${time(t.held_for.starts_at)}` : `Free · ${t.seats}`}</p>
                 </li>
               ))}
             </ul>
@@ -140,7 +140,7 @@ export function Reception() {
       {dialog === "booking" && <BookingDialog data={d} day={day} onClose={() => setDialog(null)} onSaved={(r) => { setDialog(null); setDay(r.date); live.accept(r); toast("Booking saved"); }} />}
       {dialog === "waitlist" && <WaitlistDialog onClose={() => setDialog(null)} onSaved={(r) => { setDialog(null); setDay(todayIso()); live.accept(r); toast("Added to the waiting list"); }} />}
       {dialog && typeof dialog === "object" && <SeatDialog r={dialog.seat} tables={d.tables} onClose={() => setDialog(null)}
-        onSeat={async (tableId) => { await act(dialog.seat, { path: "/seat", method: "POST", body: { table_id: tableId } }, `${dialog.seat.name} seated`); setDialog(null); }} />}
+        onSeat={async (tableId, ready) => { await act(dialog.seat, { path: "/seat", method: "POST", body: { table_id: tableId, table_ready: ready } }, `${dialog.seat.name} seated`); setDialog(null); }} />}
     </Page>
   );
 }
@@ -208,13 +208,15 @@ function WaitlistDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (r
   );
 }
 
-function SeatDialog({ r, tables, onClose, onSeat }: { r: Reservation; tables: DeskTable[]; onClose: () => void; onSeat: (tableId: string) => Promise<void> }) {
+function SeatDialog({ r, tables, onClose, onSeat }: { r: Reservation; tables: DeskTable[]; onClose: () => void; onSeat: (tableId: string, ready: boolean) => Promise<void> }) {
   const free = tables.filter((t) => !t.occupied);
   const [pick, setPick] = useState(r.table_id && free.some((t) => t.id === r.table_id) ? r.table_id : (free.find((t) => t.seats >= r.party_size)?.id ?? free[0]?.id ?? ""));
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const dirty = !!tables.find((t) => t.id === pick)?.needs_reset;
   return (
     <Dialog open onClose={onClose} title={`Seat ${r.name} (${r.party_size})`}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!pick || busy} onClick={async () => { setBusy(true); await onSeat(pick); setBusy(false); }}>Seat at table</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!pick || busy || (dirty && !ready)} onClick={async () => { setBusy(true); await onSeat(pick, dirty && ready); setBusy(false); }}>Seat at table</Button></>}>
       {free.length === 0 ? <Alert tone="warn" title="Every table is occupied">Close a table on the live floor first.</Alert> : (
         <fieldset>
           <legend className="mb-2 text-sm font-semibold">Free tables</legend>
@@ -222,10 +224,11 @@ function SeatDialog({ r, tables, onClose, onSeat }: { r: Reservation; tables: De
             {free.map((t) => (
               <label key={t.id} className={cn("cursor-pointer rounded-lg border p-2 text-center has-[:checked]:border-brand has-[:checked]:bg-brand-soft", t.seats < r.party_size && "opacity-70")}>
                 <input type="radio" name="table" className="sr-only" checked={pick === t.id} onChange={() => setPick(t.id)} />
-                <span className="block font-extrabold">{t.label}</span><span className="block text-xs text-ink-2">{t.seats} seats{t.held_for && t.held_for.id !== r.id ? ` · held ${time(t.held_for.starts_at)}` : ""}</span>
+                <span className="block font-extrabold">{t.label}</span><span className="block text-xs text-ink-2">{t.seats} seats{t.needs_reset ? " · being cleared" : ""}{t.held_for && t.held_for.id !== r.id ? ` · held ${time(t.held_for.starts_at)}` : ""}</span>
               </label>
             ))}
           </div>
+          {dirty && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-5 w-5" checked={ready} onChange={(e) => setReady(e.target.checked)} />This table is still marked for clearing. I've checked it is clean and ready.</label>}
         </fieldset>
       )}
     </Dialog>

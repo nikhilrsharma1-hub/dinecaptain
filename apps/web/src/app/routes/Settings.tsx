@@ -5,6 +5,7 @@ import { Alert, Button, Field, Input, PasswordInput, PasswordMeter, Segmented, S
 import { api, type Me, type Outlet, type Tenant } from "../api";
 import { BrandEditor } from "../components/BrandEditor";
 import { Branches } from "../components/Branches";
+import { OpeningHours, ServiceRules } from "../components/ServiceSettings";
 import { Domains } from "../components/Domains";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
@@ -45,6 +46,8 @@ function RestaurantTab() {
         <ProfileForm key={tenant.data.name} tenant={tenant.data} outlet={outlets.data[0]} submitLabel="Save changes"
           onSaved={async () => { await Promise.all([tenant.reload(), outlets.reload(), load()]); toast("Restaurant details saved"); }} />
       </Panel>
+      <OpeningHours outlets={outlets.data} onSaved={async () => { await outlets.reload(); }} />
+      <ServiceRules />
       <Branches outlets={outlets.data} onChange={async () => { await outlets.reload(); }} />
       <Domains />
     </div>

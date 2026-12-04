@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 import { fmt } from "@/lib/money";
 import { mmss } from "@/lib/time";
 import { Badge, Button, Segmented, type Tone } from "@/ui";
-import { api, ApiError, type Board, type BoardTable, type TableState } from "../api";
+import { api, ApiError, ROLE_LABEL, type Board, type BoardTable, type TableState } from "../api";
 import { confirmAsk } from "../components/Confirm";
 import { Loading, Page, Panel } from "../components/Page";
 import { Chairs, NameDialog } from "../routes/Floor";
@@ -129,8 +129,17 @@ export function LiveFloor() {
                       <p className="text-sm text-ink-2">{open ? LEVEL[t.escalation_level] : `${t.mine ? "You" : t.acked_by_name || "A teammate"} took it`} · <span className="tnum">{mmss(live.age(t.created_at))}</span></p>
                       {t.note && t.source === "guest" && <p className="text-sm text-ink">“{t.note}”</p>}
                     </div>
-                    {open ? <Button size="sm" variant="secondary" onClick={() => void act(`/ops/tasks/${t.id}/ack`)} aria-label={`Take: table ${t.table_label}, ${TASK_LABEL[t.kind]}`}>Take</Button>
-                      : <Button size="sm" variant="secondary" onClick={() => void act(`/ops/tasks/${t.id}/done`, undefined, "Done")} aria-label={`Done: table ${t.table_label}, ${TASK_LABEL[t.kind]}`}>Done</Button>}
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      {open ? <Button size="sm" variant="secondary" onClick={() => void act(`/ops/tasks/${t.id}/ack`)} aria-label={`Take: table ${t.table_label}, ${TASK_LABEL[t.kind]}`}>Take</Button>
+                        : <Button size="sm" variant="secondary" onClick={() => void act(`/ops/tasks/${t.id}/done`, undefined, "Done")} aria-label={`Done: table ${t.table_label}, ${TASK_LABEL[t.kind]}`}>Done</Button>}
+                      {(board.team?.length ?? 0) > 0 && (
+                        <select aria-label={`Hand over: table ${t.table_label}, ${TASK_LABEL[t.kind]}`} value="" className="h-8 max-w-[150px] rounded border bg-surface px-1 text-xs"
+                          onChange={(e) => { if (e.target.value) void act(`/ops/tasks/${t.id}/reassign`, { user_id: e.target.value }, "Handed over"); }}>
+                          <option value="">Hand over to…</option>
+                          {board.team!.map((m) => <option key={m.user_id} value={m.user_id}>{m.full_name || ROLE_LABEL[m.role]}{m.availability !== "on_duty" ? ` (${m.availability === "on_break" ? "on break" : "off"})` : ""}</option>)}
+                        </select>
+                      )}
+                    </div>
                   </li>
                 );
               })}

@@ -102,10 +102,29 @@ async def board_payload(conn, p: Principal) -> dict:
                 "session": {"id": s["id"], "opened_at": s["opened_at"], "orders": t_orders, "bill": bill} if s else None,
             }
         )
+    team = []
+    if p.role in live.LEADS:  # leads hand tasks over, so they see who is on duty
+        team = [
+            dict(r)
+            for r in (
+                await conn.execute(
+                    text(
+                        "select m.user_id, m.role, m.availability, coalesce(pr.full_name, '') full_name from tenant_memberships m "
+                        "left join profiles pr on pr.user_id = m.user_id where m.status = 'active' and m.role in ('owner','manager','captain','waiter','cleaner','cashier') "
+                        "order by m.availability <> 'on_duty', pr.full_name"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        ]
+    me = (await conn.execute(text("select availability from tenant_memberships where user_id = :u"), {"u": p.user_id})).scalar()
     return {
         "sections": [dict(s) for s in sections],
         "tables": out_tables,
         "tasks": [dict(t) | {"mine": t["acked_by"] == p.user_id} for t in tasks],
+        "team": team,
+        "my_availability": me,
         "now": now,
     }
 

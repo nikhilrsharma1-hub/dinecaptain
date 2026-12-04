@@ -63,7 +63,7 @@ export interface Tenant {
   branding: { primary_color: string; display_font: string; receipt_header: string | null; show_endorsement: boolean; logo_url: string | null };
   domains: { hostname: string; kind: string; status: string }[];
 }
-export interface Outlet { id: string; name: string; address: string | null; timezone: string }
+export interface Outlet { id: string; name: string; address: string | null; timezone: string; hours?: Record<string, [string, string][]> | null }
 export interface Member { user_id: string; role: Role; status: "active" | "disabled"; full_name: string; email: string; created_at: string }
 export interface Invite { id: string; email: string; role: Role; expires_at: string; created_at: string; expired: boolean }
 
@@ -178,7 +178,11 @@ export interface BoardTable extends DiningTable {
   vision: null | { camera: string; state: "occupied" | "vacant" | "unknown"; guest_count: number; since: string | null; reason: string; looks_empty: boolean };
   session: null | { id: string; opened_at: string; orders: LiveOrder[]; bill: Bill };
 }
-export interface Board { sections: { id: string; name: string }[]; tables: BoardTable[]; tasks: LiveTask[]; now: string }
+export type Availability = "on_duty" | "on_break" | "off";
+export interface Board {
+  sections: { id: string; name: string }[]; tables: BoardTable[]; tasks: LiveTask[]; now: string;
+  team?: { user_id: string; role: Role; availability: Availability; full_name: string }[]; my_availability?: Availability | null;
+}
 export interface KdsItem {
   id: string; name: string; diet: Diet; qty: number; modifiers: ChosenModifier[]; note: string; status: "queued" | "preparing" | "ready";
   station_name: string | null; prep_minutes: number; started_at: string | null; ready_at: string | null;
