@@ -760,3 +760,74 @@ class ConnectorCameraBeat(In):
 class ConnectorBeatIn(In):
     version: str = Field(default="", max_length=40)
     cameras: list[ConnectorCameraBeat] = Field(default_factory=list, max_length=64)
+
+
+# --- Reception: bookings and the waiting list ---------------------------------------------------------------------
+
+
+def _phone(v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = re.sub(r"[\s()-]", "", v)
+    if not v:
+        return None
+    if not re.fullmatch(r"\+?[0-9]{6,15}", v):
+        raise ValueError("Enter a phone number with digits only, e.g. +91 98765 43210.")
+    return v
+
+
+class BookingIn(In):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str | None = Field(default=None, max_length=24)
+    party_size: int = Field(ge=1, le=60)
+    starts_at: datetime
+    duration_minutes: int = Field(default=90, ge=15, le=480)
+    table_id: uuid.UUID | None = None
+    notes: str = Field(default="", max_length=300)
+
+    @field_validator("phone")
+    @classmethod
+    def _ph(cls, v: str | None) -> str | None:
+        return _phone(v)
+
+    @field_validator("starts_at")
+    @classmethod
+    def _aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("Send the time with its time zone.")
+        return v
+
+
+class WaitlistIn(In):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str | None = Field(default=None, max_length=24)
+    party_size: int = Field(ge=1, le=60)
+    quote_minutes: int | None = Field(default=None, ge=0, le=240)
+    notes: str = Field(default="", max_length=300)
+
+    @field_validator("phone")
+    @classmethod
+    def _ph(cls, v: str | None) -> str | None:
+        return _phone(v)
+
+
+class ReservationPatch(In):
+    status: Literal["booked", "waiting", "notified", "cancelled", "no_show"] | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    phone: str | None = Field(default=None, max_length=24)
+    party_size: int | None = Field(default=None, ge=1, le=60)
+    starts_at: datetime | None = None
+    duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    quote_minutes: int | None = Field(default=None, ge=0, le=240)
+    table_id: uuid.UUID | None = None
+    clear_table: bool = False
+    notes: str | None = Field(default=None, max_length=300)
+
+    @field_validator("phone")
+    @classmethod
+    def _ph(cls, v: str | None) -> str | None:
+        return _phone(v)
+
+
+class SeatIn(In):
+    table_id: uuid.UUID

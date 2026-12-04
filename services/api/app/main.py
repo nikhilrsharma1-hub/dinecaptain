@@ -36,6 +36,7 @@ from .routers import (
     ops,
     payments,
     qrkit,
+    reception,
     shifts,
     staff,
     takeaway,
@@ -210,6 +211,7 @@ def create_app() -> FastAPI:
         offers.router,
         growthops.router,
         media.router,
+        reception.router,
         media.internal,
         domains.internal,
     ):
