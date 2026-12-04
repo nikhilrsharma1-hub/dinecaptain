@@ -7,13 +7,14 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from .. import live
 from ..audit import audit
 from ..config import get_settings
 from ..db import OUTLET, tx
 from ..deps import MANAGERS, Principal, client_ip, current_principal
 from ..errors import ApiError
 from ..ratelimit import hit
-from ..schemas import BrandingPatch, CopyMenuIn, LogoIn, OnboardingPatch, OutletIn, TenantPatch
+from ..schemas import BrandingPatch, CopyMenuIn, LogoIn, OnboardingPatch, OutletIn, ServiceRulesIn, TenantPatch
 from ..tenancy import ONBOARDING_STEPS
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
@@ -165,11 +166,32 @@ async def outlets(p: Principal = Depends(current_principal)):
     tid = p.require_tenant()
     async with tx(tid, p.user_id) as conn:
         rows = (
-            (await conn.execute(text("select id, name, address, timezone from outlets where archived_at is null order by created_at")))
+            (
+                await conn.execute(
+                    text("select id, name, address, timezone, hours from outlets where archived_at is null order by created_at")
+                )
+            )
             .mappings()
             .all()
         )
     return [dict(r) for r in rows]
+
+
+@router.get("/tenant/service-rules")
+async def get_rules(p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        return await live.rules(conn)
+
+
+@router.put("/tenant/service-rules")
+async def put_rules(body: ServiceRulesIn, p: Principal = Depends(current_principal)):
+    """How fast unanswered calls escalate, and how late food may run before the kitchen is alerted."""
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(text("update tenants set service_rules = cast(:r as jsonb)"), {"r": json.dumps(body.model_dump())})
+        await audit(conn, tid, p.user_id, "service_rules.updated", None, body.model_dump())
+        return await live.rules(conn)
 
 
 @router.post("/outlets", status_code=201)
@@ -299,10 +321,16 @@ async def patch_outlet(outlet_id: str, body: OutletIn, p: Principal = Depends(cu
                 (
                     await conn.execute(
                         text(
-                            "update outlets set name = :n, address = :a, timezone = :tz where id = cast(:id as uuid) "
-                            "returning id, name, address, timezone"
+                            "update outlets set name = :n, address = :a, timezone = :tz, hours = coalesce(cast(:h as jsonb), hours) where id = cast(:id as uuid) "
+                            "returning id, name, address, timezone, hours"
                         ),
-                        {"n": body.name, "a": body.address, "tz": body.timezone, "id": outlet_id},
+                        {
+                            "n": body.name,
+                            "a": body.address,
+                            "tz": body.timezone,
+                            "id": outlet_id,
+                            "h": json.dumps(body.hours) if body.hours is not None else None,
+                        },
                     )
                 )
                 .mappings()

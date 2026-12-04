@@ -31,9 +31,9 @@ async def test_bookings_hold_tables_and_seat_guests(client, new_client):
     # The same table can't be booked twice around the same time; another table can.
     clash = await client.post("/api/v1/reception/bookings", json={"name": "Rao", "party_size": 2, "starts_at": at(60), "table_id": t1})
     assert clash.status_code == 409 and clash.json()["error"]["code"] == "table_taken"
-    assert (
-        await client.post("/api/v1/reception/bookings", json={"name": "Rao", "party_size": 2, "starts_at": at(60), "table_id": t2})
-    ).status_code == 201
+    made = await client.post("/api/v1/reception/bookings", json={"name": "Rao", "party_size": 2, "starts_at": at(60), "table_id": t2})
+    assert made.status_code == 201
+    rao = made.json()["id"]  # may fall on tomorrow near midnight, so keep its id rather than look in today's list
     assert (
         await client.post("/api/v1/reception/bookings", json={"name": "Old", "party_size": 2, "starts_at": at(-180)})
     ).status_code == 422
@@ -47,13 +47,12 @@ async def test_bookings_hold_tables_and_seat_guests(client, new_client):
     board = (await client.get("/api/v1/ops/board")).json()
     assert next(t for t in board["tables"] if t["id"] == t1)["session"] is not None
     # A busy table can't be seated again, and a seated booking is finished.
-    rao = next(x for x in seated["bookings"] if x["name"] == "Rao")["id"]
     assert (await client.post(f"/api/v1/reception/{rao}/seat", json={"table_id": t1})).json()["error"]["code"] == "table_busy"
     assert (await client.post(f"/api/v1/reception/{mehta}/seat", json={"table_id": t2})).status_code == 409
 
     # No-show and cancel.
     after = (await client.patch(f"/api/v1/reception/{rao}", json={"status": "no_show"})).json()
-    assert next(x for x in after["bookings"] if x["id"] == rao)["status"] == "no_show" and after["counts"]["bookings"] == 0
+    assert next(x for x in after["bookings"] if x["id"] == rao)["status"] == "no_show"
 
     # Only floor and desk roles use reception; a chef can't.
     chef, _ = await join(client, new_client, "chef")

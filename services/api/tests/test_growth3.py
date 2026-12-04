@@ -64,6 +64,7 @@ async def test_referral_rewards_both_once_after_the_friends_paid_order(client, n
     await pay_all(client, bill["id"], bill["total_paise"])
     assert (await asha.get("/api/v1/public/members/referral", params={"host": host})).json()["qualified"] == 0
     await client.post(f"/api/v1/ops/sessions/{(await client.get('/api/v1/billing')).json()['tables'][0]['id']}/close")
+    await client.post(f"/api/v1/ops/tables/{r['tables'][0]}/seat")  # staff clear the table and seat the next guests
     # A qualifying one rewards both, once.
     g, bill = await seated_member_with_bill(client, new_client, r, friend, [("Paneer tikka", 1)])
     pid = await pay_all(client, bill["id"], bill["total_paise"])

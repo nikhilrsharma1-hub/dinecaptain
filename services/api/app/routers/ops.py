@@ -12,7 +12,7 @@ from ..db import tx
 from ..deps import Principal, current_principal
 from ..errors import ApiError, not_found
 from ..events import emit, stream
-from ..schemas import CancelItemIn, CloseIn, StaffOrderIn
+from ..schemas import CancelItemIn, CloseIn, ReassignIn, StaffOrderIn
 from .floor import TABLE_COLS, current_outlet
 
 router = APIRouter(prefix="/api/v1/ops", tags=["ops"])
@@ -146,6 +146,7 @@ async def seat(table_id: uuid.UUID, p: Principal = Depends(current_principal)):
     tid = p.require_role(*live.FLOOR)
     async with tx(tid, p.user_id) as conn:
         t = await _table(conn, table_id)
+        await live.mark_reset(conn, tid, t.id, p.user_id)  # seating guests means the table was ready
         await live.open_session(conn, tid, t.outlet_id, t.id)
         return await board_payload(conn, p)
 
@@ -213,6 +214,35 @@ async def done(task_id: uuid.UUID, p: Principal = Depends(current_principal)):
                 {"o": t.order_id},
             )
         await live.task_event(conn, tid, t.id, "done", p.user_id)
+        await emit(conn, tid, "task", t.session_id)
+        return await board_payload(conn, p)
+
+
+@router.post("/tasks/{task_id}/reassign")
+async def reassign(task_id: uuid.UUID, body: ReassignIn, p: Principal = Depends(current_principal)):
+    """Hand a task to someone else (a lead's call), e.g. at a shift change or when a waiter is busy."""
+    tid = p.require_role(*live.LEADS)
+    async with tx(tid, p.user_id) as conn:
+        t = await _task(conn, p, task_id)
+        ok = (
+            await conn.execute(
+                text(
+                    "select 1 from tenant_memberships where user_id = :u and status = 'active' and role in ('owner','manager','captain','waiter','cleaner','cashier')"
+                ),
+                {"u": body.user_id},
+            )
+        ).first()
+        if ok is None:
+            raise not_found("Staff member not found.")
+        await conn.execute(
+            text(
+                "update tasks set primary_user = :u, notify_users = array[:u]::uuid[], acked_at = null, acked_by = null, status = 'open' where id = :id"
+            ),
+            {"u": body.user_id, "id": t.id},
+        )
+        await live.task_event(conn, tid, t.id, "reassigned", p.user_id)
+        info = (await conn.execute(text("select table_id, kind from tasks where id = :id"), {"id": t.id})).first()
+        await live._push_task(conn, tid, info.table_id, info.kind, [body.user_id], f"task-{t.id}", prefix="Handed to you: ")
         await emit(conn, tid, "task", t.session_id)
         return await board_payload(conn, p)
 

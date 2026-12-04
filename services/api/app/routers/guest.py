@@ -126,6 +126,11 @@ async def start(body: GuestSessionIn, request: Request, response: Response):
                     409, "table_not_open", "Your table isn't open yet. Please ask a member of staff to open it, then scan again."
                 )
         else:
+            open_now = (
+                await conn.execute(text("select id from dining_sessions where table_id = :tb and status = 'open'"), {"tb": t.table_id})
+            ).scalar()
+            if open_now is None and await live.needs_reset(conn, t.table_id):
+                raise ApiError(409, "table_resetting", "Your table is being cleared. Please wait a moment and scan again.")
             session_id, _ = await live.open_session(conn, t.tenant_id, t.outlet_id, t.table_id)
         if have is None or have.session_id != session_id:
             s = get_settings()

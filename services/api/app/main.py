@@ -68,6 +68,11 @@ async def scheduler(stop: asyncio.Event) -> None:
             await live.run_escalations()
         except Exception as e:  # noqa: BLE001 - a database blip must not kill the loop
             log.warning("escalation_tick_failed", error=type(e).__name__)
+        if tick % 6 == 3:  # about every 30 seconds: dishes running late
+            try:
+                await live.run_late_food()
+            except Exception as e:  # noqa: BLE001
+                log.warning("late_food_tick_failed", error=type(e).__name__)
         try:
             await webpush.drain()
         except Exception as e:  # noqa: BLE001 - push is a convenience; never let it stop escalations

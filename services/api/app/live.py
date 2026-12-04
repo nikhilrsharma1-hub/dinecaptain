@@ -23,8 +23,22 @@ KITCHEN = (*LEADS, "chef")
 
 GUEST_TOKEN_HOURS = 6
 # Seconds after a task is created at which it is reminded, sent to the backup, then to the captain.
-# Keep in step with app.tenants_with_due_tasks() in migration 0003.
+# Defaults; an owner can change them in tenants.service_rules (kept in step with app.tenants_with_due_tasks(), migration 0019).
 ESCALATE_AFTER = (30, 60, 120)
+LATE_FOOD_MINUTES = 5
+
+
+async def rules(conn) -> dict:
+    """This restaurant's service rules, with defaults filled in."""
+    raw = (await conn.execute(text("select service_rules from tenants"))).scalar() or {}
+    esc = raw.get("escalate") or list(ESCALATE_AFTER)
+    return {
+        "escalate": [int(x) for x in esc][:3],
+        "late_food_minutes": int(raw.get("late_food_minutes", LATE_FOOD_MINUTES)),
+        "clear_hold_minutes": int(raw.get("clear_hold_minutes", CLEAR_HOLD_MINUTES)),
+    }
+
+
 ESCALATION_EVENT = {1: "reminded", 2: "escalated_backup", 3: "escalated_captain"}
 
 
@@ -54,6 +68,39 @@ async def open_session(conn, tid: uuid.UUID, outlet_id: uuid.UUID, table_id: uui
         await conn.execute(text("select id from dining_sessions where table_id = :tb and status = 'open'"), {"tb": table_id})
     ).scalar_one()
     return sid, False
+
+
+CLEAR_HOLD_MINUTES = 10  # default: a table waiting to be cleared holds new guests off this long (0 = never)
+
+
+async def needs_reset(conn, table_id: uuid.UUID) -> bool:
+    """True while the table's clear-and-reset task is open (and not forgotten for longer than the hold)."""
+    return bool(
+        (
+            await conn.execute(
+                text(
+                    "select 1 from tasks where table_id = :t and kind = 'clean' and status in ('open', 'acked') "
+                    "and created_at > now() - make_interval(mins => :m) limit 1"
+                ),
+                {"t": table_id, "m": (await rules(conn))["clear_hold_minutes"]},
+            )
+        ).first()
+    )
+
+
+async def mark_reset(conn, tid: uuid.UUID, table_id: uuid.UUID, user_id: uuid.UUID | None) -> None:
+    """Staff seating guests at a table have seen it is ready: its open reset task is done."""
+    ids = (
+        await conn.execute(
+            text(
+                "update tasks set status = 'done', done_at = now(), done_by = :u, acked_at = coalesce(acked_at, now()), acked_by = coalesce(acked_by, :u) "
+                "where table_id = :t and kind = 'clean' and status in ('open', 'acked') returning id"
+            ),
+            {"t": table_id, "u": user_id},
+        )
+    ).all()
+    for r in ids:
+        await task_event(conn, tid, r.id, "done", user_id)
 
 
 async def mint_guest_token(conn, tid: uuid.UUID, session_id: uuid.UUID) -> str:
@@ -363,7 +410,7 @@ with n as (select (now() at time zone o.timezone) as ts from outlets o where o.i
 select a.duty, a.user_id
 from section_assignments a
 join shifts s on s.id = a.shift_id and s.archived_at is null and s.outlet_id = :o
-join tenant_memberships m on m.user_id = a.user_id and m.status = 'active'
+join tenant_memberships m on m.user_id = a.user_id and m.status = 'active' and m.availability = 'on_duty'
 cross join d
 where a.section_id = :sec and (
      (s.start_time < s.end_time and d.tm >= s.start_time and d.tm < s.end_time and d.today = any(s.days))
@@ -406,7 +453,8 @@ async def create_task(
     A guest repeating a request that is still live gets the existing task back instead of a second one.
     """
     duty = await duties(conn, outlet_id, table_id)
-    primary = duty.get("primary")
+    # Only people on duty are listed; when the primary waiter is on a break, the backup takes it first.
+    primary = duty.get("primary") or duty.get("backup")
     task_id = (
         await conn.execute(
             text(
@@ -455,7 +503,7 @@ async def escalate(conn, tid: uuid.UUID) -> int:
                 "where status = 'open' and escalation_level < 3 and created_at < now() - make_interval(secs => "
                 "case escalation_level when 0 then cast(:a as int) when 1 then cast(:b as int) else cast(:c as int) end) for update skip locked"
             ),
-            dict(zip("abc", ESCALATE_AFTER, strict=True)),
+            dict(zip("abc", (await rules(conn))["escalate"], strict=True)),
         )
     ).all()
     for t in due:
@@ -473,6 +521,50 @@ async def escalate(conn, tid: uuid.UUID) -> int:
         if info:
             await _push_task(conn, tid, info.table_id, info.kind, notify, f"task-{t.id}", prefix="Still waiting: ")
     return len(due)
+
+
+async def alert_late_food(conn, tid: uuid.UUID) -> int:
+    """Each dish running past its target (plus the grace the owner set) alerts the kitchen staff once."""
+    grace = (await rules(conn))["late_food_minutes"]
+    late = (
+        await conn.execute(
+            text(
+                "update order_items oi set late_alerted_at = now() from orders o, dining_tables t "
+                "where o.id = oi.order_id and t.id = o.table_id and oi.status in ('queued', 'preparing') and oi.late_alerted_at is null "
+                "and oi.queued_at < now() - make_interval(mins => oi.prep_minutes + :g) returning oi.name, oi.qty, oi.station_name, t.label"
+            ),
+            {"g": grace},
+        )
+    ).all()
+    if not late:
+        return 0
+    chefs = [
+        r.user_id
+        for r in (await conn.execute(text("select user_id from tenant_memberships where status = 'active' and role = 'chef'"))).all()
+    ]
+    for r in late:
+        where = f" ({r.station_name})" if r.station_name else ""
+        await push.queue(
+            conn,
+            tid,
+            chefs,
+            f"Running late: table {r.label}",
+            f"{r.qty} × {r.name}{where} is past its target time.",
+            "/kds",
+            f"late-{r.label}-{r.name}",
+        )
+    await emit(conn, tid, "kitchen", None)
+    return len(late)
+
+
+async def run_late_food() -> int:
+    async with tx() as conn:
+        tenants = [r.tenant_id for r in (await conn.execute(text("select tenant_id from app.tenants_with_late_items()"))).all()]
+    n = 0
+    for tid in tenants:
+        async with tx(tid) as conn:
+            n += await alert_late_food(conn, tid)
+    return n
 
 
 async def run_escalations() -> int:

@@ -5,14 +5,16 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from .. import live
 from ..audit import audit
 from ..config import get_settings
 from ..db import tx
 from ..deps import MANAGERS, Principal, client_ip, create_session, current_principal
 from ..errors import ApiError
+from ..events import emit
 from ..mail import enqueue
 from ..ratelimit import hit
-from ..schemas import AcceptInviteIn, InviteIn, MemberPatch
+from ..schemas import AcceptInviteIn, InviteIn, MemberPatch, StaffAvailabilityIn
 from ..security import hash_password, new_token, password_problem, token_hash, verify_password
 from .auth import me_payload
 
@@ -37,7 +39,7 @@ async def list_staff(p: Principal = Depends(current_principal)):
             (
                 await conn.execute(
                     text(
-                        "select m.user_id, m.role, m.status, m.created_at, coalesce(pr.full_name, '') full_name, u.email "
+                        "select m.user_id, m.role, m.status, m.availability, m.created_at, coalesce(pr.full_name, '') full_name, u.email "
                         "from tenant_memberships m join auth.users u on u.id = m.user_id left join profiles pr on pr.user_id = m.user_id "
                         "order by case m.role when 'owner' then 0 when 'manager' then 1 else 2 end, m.created_at"
                     )
@@ -157,6 +159,37 @@ async def patch_member(user_id: uuid.UUID, body: MemberPatch, p: Principal = Dep
             )
         await audit(conn, tid, p.user_id, "member.updated", str(user_id), body.model_dump(exclude_none=True))
     return await list_staff(p)
+
+
+@router.put("/staff/availability")
+async def my_availability(body: StaffAvailabilityIn, p: Principal = Depends(current_principal)):
+    """On duty, on break or off. Only people on duty get new tasks; open tasks stay where they are."""
+    tid = p.require_tenant()
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(
+            text("update tenant_memberships set availability = :a, updated_at = now() where user_id = :u"),
+            {"a": body.availability, "u": p.user_id},
+        )
+        await audit(conn, tid, p.user_id, "staff.availability", str(p.user_id), {"availability": body.availability})
+        await emit(conn, tid, "task", None)
+    return {"availability": body.availability}
+
+
+@router.put("/staff/{user_id}/availability")
+async def set_availability(user_id: uuid.UUID, body: StaffAvailabilityIn, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*live.LEADS)
+    async with tx(tid, p.user_id) as conn:
+        r = (
+            await conn.execute(
+                text("update tenant_memberships set availability = :a, updated_at = now() where user_id = :u returning user_id"),
+                {"a": body.availability, "u": user_id},
+            )
+        ).first()
+        if r is None:
+            raise ApiError(404, "not_found", "Staff member not found.")
+        await audit(conn, tid, p.user_id, "staff.availability", str(user_id), {"availability": body.availability})
+        await emit(conn, tid, "task", None)
+    return {"availability": body.availability}
 
 
 @router.get("/invites/lookup")

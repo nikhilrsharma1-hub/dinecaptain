@@ -138,10 +138,33 @@ class BrandingPatch(In):
         return v
 
 
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
 class OutletIn(In):
     name: str = Field(min_length=1, max_length=80)
     address: str | None = Field(default=None, max_length=300)
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
+    # {"mon": [["11:00", "15:30"], ["18:30", "23:00"]], ...}; a missing or empty day is closed. None = not set.
+    hours: dict[str, list[tuple[str, str]]] | None = None
+
+    @field_validator("hours")
+    @classmethod
+    def _hours(cls, v):
+        if v is None:
+            return v
+        for day, spans in v.items():
+            if day not in DAYS or len(spans) > 3:
+                raise ValueError("Use mon to sun with at most three opening spans a day.")
+            for a, b in spans:
+                if (
+                    not (re.fullmatch(r"[0-2]\d:[0-5]\d", a) and re.fullmatch(r"[0-2]\d:[0-5]\d", b))
+                    or a > "24:00"
+                    or b > "24:00"
+                    or a == b
+                ):
+                    raise ValueError("Times look like 11:00 or 23:30.")
+        return v
 
 
 class CopyMenuIn(In):
@@ -839,6 +862,7 @@ class ReservationPatch(In):
 
 class SeatIn(In):
     table_id: uuid.UUID
+    table_ready: bool = False  # the host checked a table still marked for clearing
 
 
 class PushKeys(In):
@@ -855,3 +879,24 @@ class PushSubIn(In):
 
 class PushUnsubIn(In):
     endpoint: str = Field(min_length=20, max_length=1000)
+
+
+class StaffAvailabilityIn(In):
+    availability: Literal["on_duty", "on_break", "off"]
+
+
+class ReassignIn(In):
+    user_id: uuid.UUID
+
+
+class ServiceRulesIn(In):
+    escalate: list[int] = Field(min_length=3, max_length=3)  # seconds: remind, backup, captain
+    late_food_minutes: int = Field(ge=1, le=60)
+    clear_hold_minutes: int = Field(default=10, ge=0, le=60)  # 0 = guests may sit at a table before it is marked cleared
+
+    @model_validator(mode="after")
+    def _order(self):
+        a, b, c = self.escalate
+        if not (10 <= a < b < c <= 1800):
+            raise ValueError("Each step must come after the one before, between 10 seconds and 30 minutes.")
+        return self

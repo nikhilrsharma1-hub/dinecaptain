@@ -213,8 +213,17 @@ function PayDialog({ bill, label, onClose, onPay }: { bill: Bill; label: string;
   const [tip, setTip] = useState("");
   const [given, setGiven] = useState("");
   const [parts, setParts] = useState(1);
+  const [byItem, setByItem] = useState(false);
+  const [picked, setPicked] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const key = useRef(newKey());
+  // Pay for chosen dishes: each line's share of discount and tax is already in its gross amount.
+  const pick = (i: number) => {
+    const next = picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i];
+    setPicked(next);
+    setAmount(rupeesOf(Math.min(left, next.reduce((sum, n) => sum + bill.lines[n].gross_paise, 0))));
+  };
+  const itemLabel = picked.length ? `Dishes: ${picked.map((i) => bill.lines[i].name).join(", ")}`.slice(0, 60) : "";
   useEffect(() => { key.current = newKey(); }, [method, amount, tip]);
   const a = toPaise(amount), t = tip.trim() ? toPaise(tip) : 0, g = toPaise(given);
   const problem = a === null || a <= 0 ? "Enter the amount being paid." : a > left ? `Only ${fmt(left)} is left to pay.` : undefined;
@@ -222,7 +231,7 @@ function PayDialog({ bill, label, onClose, onPay }: { bill: Bill; label: string;
   return (
     <Dialog open onClose={onClose} title={`Take payment · Table ${label}`}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button size="lg" disabled={busy || !!problem || t === null} onClick={async () => { setBusy(true); await onPay({ method, amount_paise: a!, tip_paise: t!, idempotency_key: key.current, label: parts > 1 ? `Share of ${parts}` : "" }); setBusy(false); }}>
+        <Button size="lg" disabled={busy || !!problem || t === null} onClick={async () => { setBusy(true); await onPay({ method, amount_paise: a!, tip_paise: t!, idempotency_key: key.current, label: byItem ? itemLabel : parts > 1 ? `Share of ${parts}` : "" }); setBusy(false); }}>
           {busy ? "Saving…" : `Record ${fmt((a ?? 0) + (t ?? 0))}`}</Button></>}>
       <div className="grid gap-4">
         <p className="text-md">Left to pay: <b className="tnum">{fmt(left)}</b>{bill.held_paise > 0 && <span className="text-ink-2"> ({fmt(bill.held_paise)} more is being paid on a guest's phone)</span>}</p>
@@ -230,9 +239,26 @@ function PayDialog({ bill, label, onClose, onPay }: { bill: Bill; label: string;
         {method !== "cash" && <Alert tone="info" title="Confirm it on your terminal first">Record this only after your card machine or UPI app shows the payment as successful.</Alert>}
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-semibold text-ink-2">Split equally:</span>
-          {[1, 2, 3, 4].map((n) => <button key={n} type="button" aria-pressed={parts === n} onClick={() => { setParts(n); setAmount(rupeesOf(splitEqual(left, n)[0])); }}
-            className={cn("h-9 rounded-full border px-3 font-semibold", parts === n ? "border-brand bg-brand-soft text-brand-strong" : "text-ink")}>{n === 1 ? "Full amount" : `${n} people`}</button>)}
+          {[1, 2, 3, 4].map((n) => <button key={n} type="button" aria-pressed={!byItem && parts === n} onClick={() => { setByItem(false); setPicked([]); setParts(n); setAmount(rupeesOf(splitEqual(left, n)[0])); }}
+            className={cn("h-9 rounded-full border px-3 font-semibold", !byItem && parts === n ? "border-brand bg-brand-soft text-brand-strong" : "text-ink")}>{n === 1 ? "Full amount" : `${n} people`}</button>)}
+          <button type="button" aria-pressed={byItem} onClick={() => { setByItem(true); setPicked([]); setAmount(""); }}
+            className={cn("h-9 rounded-full border px-3 font-semibold", byItem ? "border-brand bg-brand-soft text-brand-strong" : "text-ink")}>By dish</button>
         </div>
+        {byItem && (
+          <fieldset className="rounded-lg border p-3">
+            <legend className="px-1 text-sm font-semibold">Which dishes is this person paying for?</legend>
+            <ul className="max-h-48 divide-y overflow-y-auto">
+              {bill.lines.map((l, i) => (
+                <li key={i}><label className="flex cursor-pointer items-center gap-3 py-2 text-sm">
+                  <input type="checkbox" className="h-5 w-5" checked={picked.includes(i)} onChange={() => pick(i)} />
+                  <span className="flex-1">{l.qty} × {l.name}{l.modifiers.length ? <span className="text-ink-2"> ({l.modifiers.join(", ")})</span> : null}</span>
+                  <span className="tnum font-semibold">{fmt(l.gross_paise)}</span>
+                </label></li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-ink-2">Amounts include each dish's share of tax and discount.</p>
+          </fieldset>
+        )}
         <Money label="Amount towards the bill (₹)" value={amount} onChange={setAmount} error={amount.trim() ? problem : undefined} autoFocus />
         <Money label="Tip (₹)" value={tip} onChange={setTip} error={t === null ? "Enter a valid amount." : undefined} hint="Optional. Kept separate from the bill." />
         {method === "cash" && <Money label="Cash handed over (₹)" value={given} onChange={setGiven} hint={change !== null && change >= 0 ? `Change to give back: ${fmt(change)}` : change !== null ? `That's ${fmt(-change)} short.` : "Optional. Works out the change."} />}

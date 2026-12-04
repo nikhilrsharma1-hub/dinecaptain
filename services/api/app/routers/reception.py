@@ -77,10 +77,13 @@ async def payload(conn, day: date | None = None) -> dict:
             await conn.execute(
                 text(
                     "select t.id, t.label, t.seats, s.name section, "
-                    "exists (select 1 from dining_sessions d where d.table_id = t.id and d.status = 'open') occupied "
+                    "exists (select 1 from dining_sessions d where d.table_id = t.id and d.status = 'open') occupied, "
+                    "exists (select 1 from tasks k where k.table_id = t.id and k.kind = 'clean' and k.status in ('open', 'acked') "
+                    "and k.created_at > now() - make_interval(mins => :hold)) needs_reset "
                     "from dining_tables t join sections s on s.id = t.section_id "
                     "where t.archived_at is null and t.active and s.archived_at is null order by s.sort, t.label"
-                )
+                ),
+                {"hold": (await live.rules(conn))["clear_hold_minutes"]},
             )
         )
         .mappings()
@@ -257,6 +260,10 @@ async def seat(rid: uuid.UUID, body: SeatIn, p: Principal = Depends(current_prin
         busy = (await conn.execute(text("select 1 from dining_sessions where table_id = :t and status = 'open'"), {"t": t.id})).first()
         if busy:
             raise ApiError(409, "table_busy", "Someone is still seated at that table. Close it first or choose another.")
+        if await live.needs_reset(conn, t.id):
+            if not body.table_ready:
+                raise ApiError(409, "needs_reset", "That table hasn't been cleared yet. Check it is ready, then seat the guests.")
+            await live.mark_reset(conn, tid, t.id, p.user_id)
         sid, _ = await live.open_session(conn, tid, t.outlet_id, t.id)
         await conn.execute(
             text(
