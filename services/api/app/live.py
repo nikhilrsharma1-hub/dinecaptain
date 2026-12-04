@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
-from . import stock
+from . import push, stock
 from .db import tx
 from .errors import ApiError, not_found
 from .events import emit
@@ -430,7 +430,20 @@ async def create_task(
         return existing, False
     await task_event(conn, tid, task_id, "created")
     await emit(conn, tid, "task", session_id)
+    await _push_task(conn, tid, table_id, kind, [primary] if primary else [], f"task-{task_id}", note)
     return task_id, True
+
+
+PUSH_TEXT = {
+    "call_waiter": "A guest is asking for a waiter", "water": "Water requested", "bill": "Bill requested", "serve": "Food is ready to serve",
+    "clean": "Table needs clearing", "greet": "New guests to greet", "other": "Needs attention",
+}  # fmt: skip
+
+
+async def _push_task(conn, tid, table_id, kind: str, users: list, tag: str, note: str = "", prefix: str = "") -> None:
+    label = (await conn.execute(text("select label from dining_tables where id = :t"), {"t": table_id})).scalar() or ""
+    body = PUSH_TEXT.get(kind, "Needs attention") + (f": {note}" if note else "")
+    await push.queue(conn, tid, users, f"{prefix}Table {label}", body, "/staff", tag)
 
 
 async def escalate(conn, tid: uuid.UUID) -> int:
@@ -456,6 +469,9 @@ async def escalate(conn, tid: uuid.UUID) -> int:
         )
         await task_event(conn, tid, t.id, ESCALATION_EVENT[level])
         await emit(conn, tid, "task", t.session_id)
+        info = (await conn.execute(text("select table_id, kind from tasks where id = :id"), {"id": t.id})).first()
+        if info:
+            await _push_task(conn, tid, info.table_id, info.kind, notify, f"task-{t.id}", prefix="Still waiting: ")
     return len(due)
 
 

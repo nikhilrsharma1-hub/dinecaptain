@@ -13,6 +13,7 @@ import { useSession } from "../session";
 import { toast } from "../toast";
 import { addLine, cartCount, cartTotal, findItem, ITEM_STATUS, ItemSheet, needsChoice, optionNames, setQty, Stepper, TASK_LABEL, unitPrice, type CartLine } from "./order";
 import { ReasonDialog } from "./Billing";
+import { PushCard } from "../components/PushCard";
 import { newKey, useLive, useTick } from "./useLive";
 
 type Tab = "tasks" | "tables" | "order";
@@ -83,6 +84,7 @@ export function WaiterApp() {
   return (
     <div className="min-h-dvh bg-surface-3">
       <div className="mx-auto flex min-h-dvh w-full max-w-[560px] flex-col bg-canvas shadow-card">
+        <PushCard compact />
         <div className="bg-brand text-brand-ink">
           <header className="flex items-center gap-3 px-4 pb-3 pt-4">
             <Avatar name={me.user.full_name || me.user.email} size={40} className="ring-2 ring-white/30" />

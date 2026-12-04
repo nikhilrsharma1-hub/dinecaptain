@@ -831,3 +831,19 @@ class ReservationPatch(In):
 
 class SeatIn(In):
     table_id: uuid.UUID
+
+
+class PushKeys(In):
+    p256dh: str = Field(min_length=80, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    auth: str = Field(min_length=16, max_length=30, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class PushSubIn(In):
+    endpoint: str = Field(min_length=20, max_length=1000)
+    keys: PushKeys
+    user_agent: str = Field(default="", max_length=200)
+    expirationTime: int | None = None  # noqa: N815 - the browser's own field name
+
+
+class PushUnsubIn(In):
+    endpoint: str = Field(min_length=20, max_length=1000)

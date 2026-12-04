@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from . import live, mail, messaging
+from . import push as webpush
 from .config import get_settings
 from .db import dispose, tx
 from .deps import UNSAFE
@@ -35,6 +36,7 @@ from .routers import (
     operator,
     ops,
     payments,
+    push,
     qrkit,
     reception,
     shifts,
@@ -65,6 +67,10 @@ async def scheduler(stop: asyncio.Event) -> None:
             await live.run_escalations()
         except Exception as e:  # noqa: BLE001 - a database blip must not kill the loop
             log.warning("escalation_tick_failed", error=type(e).__name__)
+        try:
+            await webpush.drain()
+        except Exception as e:  # noqa: BLE001 - push is a convenience; never let it stop escalations
+            log.warning("push_tick_failed", error=type(e).__name__)
         tick += 1
         if tick % 12 == 6:  # about once a minute: WhatsApp campaigns, automations and sending
             try:
@@ -212,6 +218,7 @@ def create_app() -> FastAPI:
         growthops.router,
         media.router,
         reception.router,
+        push.router,
         media.internal,
         domains.internal,
     ):

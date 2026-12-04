@@ -7,6 +7,7 @@ import { BrandEditor } from "../components/BrandEditor";
 import { Domains } from "../components/Domains";
 import { Loading, Page, Panel } from "../components/Page";
 import { ProfileForm } from "../components/ProfileForm";
+import { PushCard } from "../components/PushCard";
 import { useSession } from "../session";
 import { toast } from "../toast";
 import { useApi } from "../useApi";
@@ -102,6 +103,8 @@ function AccountTab() {
           <div className="flex justify-end"><Button type="submit" disabled={profile.busy} icon={profile.busy ? <Spinner /> : undefined}>Save profile</Button></div>
         </form>
       </Panel>
+
+      <PushCard />
 
       <Panel title="Password">
         <form onSubmit={savePw} noValidate className="grid gap-5">
