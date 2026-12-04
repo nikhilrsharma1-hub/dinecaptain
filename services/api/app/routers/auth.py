@@ -50,7 +50,8 @@ async def me_payload(user_id: uuid.UUID, tenant_id: uuid.UUID | None, role: str 
                 .one()
             )
             active = {**t, "role": role}
-    return {"user": dict(u._mapping), "workspaces": [dict(w) for w in ws], "active": active}
+    admin = get_settings().is_platform_admin(u.email)
+    return {"user": dict(u._mapping) | {"platform_admin": admin}, "workspaces": [dict(w) for w in ws], "active": active}
 
 
 @router.post("/signup", status_code=201)

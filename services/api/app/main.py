@@ -20,6 +20,7 @@ from .deps import UNSAFE
 from .errors import ApiError, api_error_handler, validation_handler
 from .events import hub
 from .routers import (
+    admin,
     auth,
     billing,
     cameras,
@@ -219,6 +220,7 @@ def create_app() -> FastAPI:
         media.router,
         reception.router,
         push.router,
+        admin.router,
         media.internal,
         domains.internal,
     ):

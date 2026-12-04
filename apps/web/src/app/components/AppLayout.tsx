@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Armchair, BarChart3, BookOpen, CalendarClock, Cctv, ChefHat, ChevronsUpDown, Contact, Gift, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, ShoppingBag, Smartphone, Sparkles, Sun, TrendingUp, Users, Wallet, X } from "lucide-react";
+import { Armchair, BarChart3, BookOpen, Building2, CalendarClock, Cctv, ChefHat, ChevronsUpDown, Contact, Gift, LayoutDashboard, ListChecks, LogOut, Menu as MenuIcon, Moon, QrCode, Radio, ReceiptText, Settings, ShoppingBag, Smartphone, Sparkles, Sun, TrendingUp, Users, Wallet, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Avatar, Logo } from "@/ui";
 import { ROLE_LABEL } from "../api";
@@ -149,6 +149,7 @@ function UserMenu() {
           </div>
           <div className="my-1 h-px bg-line" />
           <MenuItem icon={<Settings size={16} />} onClick={() => { setOpen(false); nav("/app/settings"); }}>Account settings</MenuItem>
+          {me.user.platform_admin && <MenuItem icon={<Building2 size={16} />} onClick={() => { setOpen(false); nav("/admin"); }}>All restaurants (admin)</MenuItem>}
           <MenuItem icon={<LogOut size={16} />} onClick={async () => { await logout(); nav("/login", { replace: true }); }}>Sign out</MenuItem>
         </div>
       )}

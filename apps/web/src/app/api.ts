@@ -49,7 +49,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 export type Role = "owner" | "manager" | "captain" | "waiter" | "chef" | "cashier" | "cleaner";
 export interface Workspace { tenant_id: string; tenant_name: string; slug: string; role: Role }
 export interface Me {
-  user: { id: string; email: string; full_name: string; language: "en" | "hi" };
+  user: { id: string; email: string; full_name: string; language: "en" | "hi"; platform_admin?: boolean };
   workspaces: Workspace[];
   active: null | {
     id: string; name: string; slug: string; restaurant_type: string | null; primary_color: string; display_font: string; host: string; role: Role;

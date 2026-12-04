@@ -19,6 +19,7 @@ import { Toasts } from "./components/Toasts";
 import { Choose } from "./routes/Choose";
 import { CustomersPage, TakeawayQueuePage } from "./routes/Growth";
 import { Reception } from "./routes/Reception";
+import { AdminPage } from "./routes/Admin";
 import { OffersPage } from "./routes/Offers";
 import { GrowthHubPage } from "./routes/GrowthHub";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
@@ -136,7 +137,7 @@ const router = createBrowserRouter([
       ] },
       { path: "reset-password", element: <ResetPassword /> },
       { path: "join", element: <Join /> },
-      { element: <RequireUser />, children: [{ path: "choose", element: <Choose /> }] },
+      { element: <RequireUser />, children: [{ path: "choose", element: <Choose /> }, { path: "admin", element: <AdminPage /> }] },
       {
         path: "app",
         element: <RequireWorkspace><AppLayout /></RequireWorkspace>,

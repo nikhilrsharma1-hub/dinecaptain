@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     # Web Push to staff phones: a P-256 private key as 32 bytes, base64url. Empty switches push off.
     #   python3 -c "from cryptography.hazmat.primitives.asymmetric import ec; import base64; k=ec.generate_private_key(ec.SECP256R1()); print(base64.urlsafe_b64encode(k.private_numbers().private_value.to_bytes(32,'big')).decode().rstrip('='))"
     vapid_private_key: str = ""
+    # DineCaptain's own team: comma-separated emails that may open the platform admin (/admin).
+    platform_admins: str = ""
+
+    def is_platform_admin(self, email: str | None) -> bool:
+        wanted = {e.strip().lower() for e in self.platform_admins.split(",") if e.strip()}
+        return bool(email) and email.lower() in wanted
 
     @model_validator(mode="after")
     def _real_secrets_outside_dev(self):
