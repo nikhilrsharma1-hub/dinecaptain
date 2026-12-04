@@ -10,7 +10,7 @@ import { useForm } from "../useForm";
 import { useLive } from "../live/useLive";
 
 export interface Reservation {
-  id: string; kind: "booking" | "waitlist"; name: string; phone: string | null; party_size: number; starts_at: string | null;
+  id: string; kind: "booking" | "waitlist"; source?: "staff" | "online"; name: string; phone: string | null; party_size: number; starts_at: string | null;
   duration_minutes: number; quote_minutes: number | null; table_id: string | null; table_label: string | null; notes: string;
   status: "booked" | "waiting" | "notified" | "seated" | "cancelled" | "no_show"; created_at: string; notified_at: string | null;
   seated_at: string | null; waited_minutes?: number;
@@ -18,7 +18,7 @@ export interface Reservation {
 interface DeskTable { id: string; label: string; seats: number; section: string; occupied: boolean; needs_reset?: boolean; held_for: { id: string; name: string; party_size: number; starts_at: string } | null }
 export interface ReceptionData {
   date: string; timezone: string; bookings: Reservation[]; waitlist: Reservation[]; tables: DeskTable[];
-  counts: { bookings: number; covers: number; waiting: number; waiting_covers: number }; now: string; id?: string;
+  counts: { bookings: number; covers: number; waiting: number; waiting_covers: number }; now: string; id?: string; online_booking?: boolean;
 }
 
 const STATUS: Record<Reservation["status"], { label: string; tone: "ok" | "warn" | "neutral" | "crit" | "info" }> = {
@@ -62,6 +62,13 @@ export function Reception() {
         <Input type="date" aria-label="Day" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="!w-auto" />
         <Button variant="secondary" size="sm" aria-label="Next day" onClick={() => setDay(shift(day, 1))}><ChevronRight size={16} /></Button>
         {!isToday && <Button variant="ghost" size="sm" onClick={() => setDay(todayIso())}>Today</Button>}
+        <label className="ml-auto flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" className="h-5 w-5" checked={!!d.online_booking} onChange={async (e) => {
+            try { live.accept(await api<ReceptionData>("/reception/online", { method: "PUT", body: { enabled: e.target.checked } })); toast(e.target.checked ? "Guests can now book on your /reserve page" : "Online bookings are off"); }
+            catch (err) { toast(err instanceof ApiError ? err.message : "Only owners and managers can change this.", "crit"); }
+          }} />
+          Take bookings online{d.online_booking && <a href="/reserve" target="_blank" rel="noreferrer" className="font-normal text-brand underline">/reserve</a>}
+        </label>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
@@ -72,7 +79,7 @@ export function Reception() {
                 <li key={b.id} className="flex flex-wrap items-center gap-3 py-3" aria-label={`${b.name}, ${b.party_size} guests at ${time(b.starts_at!)}`}>
                   <span className="tnum w-[4.5rem] shrink-0 text-lg font-extrabold">{time(b.starts_at!)}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-bold">{b.name} <span className="font-semibold text-ink-2">· {b.party_size} guests</span></p>
+                    <p className="truncate font-bold">{b.name} <span className="font-semibold text-ink-2">· {b.party_size} guests</span>{b.source === "online" && <Badge tone="info" className="ml-2 !text-ink">Online</Badge>}</p>
                     <p className="truncate text-sm text-ink-2">{[b.table_label ? `Table ${b.table_label}` : "No table chosen", b.phone, b.notes].filter(Boolean).join(" · ")}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">

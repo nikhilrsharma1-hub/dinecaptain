@@ -100,6 +100,7 @@ export interface ModifierGroup { id?: string; name: string; min_select: number; 
 export interface MenuItem {
   id: string; category_id: string; name: string; description: string; price_paise: number; tax_bps: number; diet: Diet;
   allergens: string[]; station_id: string | null; prep_minutes: number; available: boolean; modifier_groups: ModifierGroup[];
+  name_hi?: string; description_hi?: string; photo_url?: string | null;
 }
 export interface MenuCategory { id: string; name: string; items: MenuItem[] }
 export interface Menu {

@@ -5,12 +5,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from .. import images
 from ..audit import audit
 from ..db import tx
 from ..deps import MANAGERS, Principal, current_principal
 from ..errors import ApiError, not_found
 from ..events import emit
-from ..schemas import AvailabilityIn, CategoryIn, ItemIn, MenuImportIn, ReorderIn
+from ..schemas import AvailabilityIn, CategoryIn, ItemIn, LogoIn, MenuImportIn, ReorderIn
 from .floor import current_outlet, dup
 
 router = APIRouter(prefix="/api/v1/menu", tags=["menu"])
@@ -20,8 +21,8 @@ async def draft_tree(conn) -> list[dict]:
     """The editable menu as a tree: categories → items → modifier groups → options."""
     cats = (await conn.execute(text("select id, name from menu_categories where archived_at is null order by sort, name"))).mappings().all()
     items = (await conn.execute(text(
-        "select id, category_id, name, description, price_paise, tax_bps, diet, allergens, station_id, prep_minutes, available, stock_out "
-        "from menu_items where archived_at is null order by sort, name"))).mappings().all()  # fmt: skip
+        "select id, category_id, name, description, name_hi, description_hi, price_paise, tax_bps, diet, allergens, station_id, prep_minutes, available, stock_out, "
+        "photo_updated_at from menu_items where archived_at is null order by sort, name"))).mappings().all()  # fmt: skip
     groups = (
         (await conn.execute(text("select id, item_id, name, min_select, max_select from modifier_groups order by sort, name")))
         .mappings()
@@ -49,15 +50,23 @@ async def draft_tree(conn) -> list[dict]:
     by_cat: dict = {}
     for i in items:
         by_cat.setdefault(i["category_id"], []).append(
-            {**{k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in i.items()}, "modifier_groups": by_item.get(i["id"], [])}
+            {
+                **{k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in i.items() if k != "photo_updated_at"},
+                "modifier_groups": by_item.get(i["id"], []),
+                "photo_url": dish_photo_url(i["id"], i["photo_updated_at"]),
+            }
         )
     return [{"id": str(c["id"]), "name": c["name"], "items": by_cat.get(c["id"], [])} for c in cats]
 
 
+def dish_photo_url(item_id, updated_at) -> str | None:
+    return f"/api/v1/public/dish/{item_id}?v={int(updated_at.timestamp())}" if updated_at else None
+
+
 def publishable(tree: list[dict]) -> list[dict]:
-    """What guests see: drop empty categories. Sold-out is live state, not part of a published version."""
+    """What guests see: drop empty categories. Sold-out and photos are live state, not part of a published version."""
     return [
-        {**c, "items": [{k: v for k, v in i.items() if k not in ("available", "stock_out")} for i in c["items"]]}
+        {**c, "items": [{k: v for k, v in i.items() if k not in ("available", "stock_out", "photo_url")} for i in c["items"]]}
         for c in tree
         if c["items"]
     ]
@@ -153,7 +162,20 @@ async def write_groups(conn, tid: uuid.UUID, item_id: uuid.UUID, body: ItemIn) -
                 {"t": tid, "g": gid, "n": o.name, "p": o.price_delta_paise, "s": on})  # fmt: skip
 
 
-ITEM_SET = ("category_id", "name", "description", "price_paise", "tax_bps", "diet", "allergens", "station_id", "prep_minutes", "available")
+ITEM_SET = (
+    "category_id",
+    "name",
+    "description",
+    "price_paise",
+    "tax_bps",
+    "diet",
+    "allergens",
+    "station_id",
+    "prep_minutes",
+    "available",
+    "name_hi",
+    "description_hi",
+)
 
 
 @router.post("/items", status_code=201)
@@ -265,3 +287,41 @@ async def publish(p: Principal = Depends(current_principal)):
             {"t": tid, "o": outlet, "s": json.dumps(snap), "c": count, "u": p.user_id})  # fmt: skip
         await audit(conn, tid, p.user_id, "menu.published", None, {"items": count})
         return await menu_payload(conn)
+
+
+@router.put("/items/{item_id}/photo")
+async def put_photo(item_id: uuid.UUID, body: LogoIn, p: Principal = Depends(current_principal)):
+    """A dish photo for the guest menu. Changes show at once; no need to republish the menu."""
+    tid = p.require_role(*MANAGERS)
+    raw = images.decode(body.type, body.data, "photo")
+    async with tx(tid, p.user_id) as conn:
+        r = await conn.execute(
+            text("update menu_items set photo = :p, photo_type = :t, photo_updated_at = now() where id = :id and archived_at is null"),
+            {"p": raw, "t": body.type, "id": item_id},
+        )
+        if r.rowcount == 0:
+            raise not_found("Dish not found.")
+        await audit(conn, tid, p.user_id, "menu.photo_set", str(item_id), {"bytes": len(raw)})
+        return await menu_payload(conn)
+
+
+@router.delete("/items/{item_id}/photo")
+async def delete_photo(item_id: uuid.UUID, p: Principal = Depends(current_principal)):
+    tid = p.require_role(*MANAGERS)
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(
+            text("update menu_items set photo = null, photo_type = null, photo_updated_at = null where id = :id"), {"id": item_id}
+        )
+        return await menu_payload(conn)
+
+
+public = APIRouter(prefix="/api/v1/public", tags=["public"])
+
+
+@public.get("/dish/{item_id}")
+async def dish_photo(item_id: uuid.UUID):
+    async with tx() as conn:
+        r = (await conn.execute(text("select photo, photo_type from app.dish_photo(:i)"), {"i": item_id})).first()
+    if r is None:
+        raise not_found("No photo.")
+    return images.serve(r.photo, r.photo_type)

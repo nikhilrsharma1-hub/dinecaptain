@@ -208,18 +208,26 @@ async def live_menu(conn, outlet_id: uuid.UUID) -> dict:
     ).first()
     if last is None:
         raise ApiError(409, "menu_not_published", "The menu isn't available yet. Please ask a member of staff.")
-    live = {
-        str(r.id): r.available
-        # Sold out by hand (available = false) or because an ingredient has run out (stock_out).
-        for r in (
-            await conn.execute(text("select id, available and not stock_out as available from menu_items where archived_at is null"))
-        ).all()
-    }
+    rows = (
+        await conn.execute(
+            text("select id, available and not stock_out as available, photo_updated_at from menu_items where archived_at is null")
+        )
+    ).all()
+    # Sold out by hand (available = false) or because an ingredient has run out (stock_out); photos change without republishing.
+    live = {str(r.id): r.available for r in rows}
+    photos = {str(r.id): f"/api/v1/public/dish/{r.id}?v={int(r.photo_updated_at.timestamp())}" for r in rows if r.photo_updated_at}
     cats = [
         {
             "id": c["id"],
             "name": c["name"],
-            "items": [{**{k: v for k, v in i.items() if k != "category_id"}, "available": live.get(i["id"], False)} for i in c["items"]],
+            "items": [
+                {
+                    **{k: v for k, v in i.items() if k != "category_id"},
+                    "available": live.get(i["id"], False),
+                    "photo_url": photos.get(i["id"]),
+                }
+                for i in c["items"]
+            ],
         }
         for c in last.snapshot
     ]

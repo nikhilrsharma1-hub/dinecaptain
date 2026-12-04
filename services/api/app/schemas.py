@@ -276,6 +276,8 @@ class ItemIn(In):
     prep_minutes: int = Field(default=15, ge=1, le=180)
     available: bool = True
     modifier_groups: list[ModifierGroupIn] = Field(default_factory=list, max_length=10)
+    name_hi: str = Field(default="", max_length=80)  # optional Hindi name, shown to guests who choose Hindi
+    description_hi: str = Field(default="", max_length=300)
 
     @field_validator("allergens")
     @classmethod
@@ -900,3 +902,31 @@ class ServiceRulesIn(In):
         if not (10 <= a < b < c <= 1800):
             raise ValueError("Each step must come after the one before, between 10 seconds and 30 minutes.")
         return self
+
+
+class PublicBookingIn(In):
+    host: str = Field(max_length=253)
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(min_length=6, max_length=24)
+    party_size: int = Field(ge=1, le=20)
+    starts_at: datetime
+    notes: str = Field(default="", max_length=300)
+
+    @field_validator("phone")
+    @classmethod
+    def _ph(cls, v: str) -> str:
+        out = _phone(v)
+        if not out:
+            raise ValueError("Enter your phone number so the restaurant can reach you.")
+        return out
+
+    @field_validator("starts_at")
+    @classmethod
+    def _aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("Send the time with its time zone.")
+        return v
+
+
+class OnlineBookingIn(In):
+    enabled: bool

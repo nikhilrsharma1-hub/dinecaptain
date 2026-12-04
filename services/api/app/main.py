@@ -148,7 +148,7 @@ def create_app() -> FastAPI:
             structlog.contextvars.clear_contextvars()
         response.headers["x-request-id"] = request.state.request_id
         # Everything is private and uncached, except public assets that say otherwise (restaurant logos).
-        if not request.url.path.startswith("/api/v1/public/logo/"):
+        if not request.url.path.startswith(("/api/v1/public/logo/", "/api/v1/public/dish/")):
             response.headers["cache-control"] = "no-store"
         response.headers["x-content-type-options"] = "nosniff"
         log.info(
@@ -229,6 +229,8 @@ def create_app() -> FastAPI:
         growthops.router,
         media.router,
         reception.router,
+        reception.public,
+        menu.public,
         push.router,
         admin.router,
         media.internal,

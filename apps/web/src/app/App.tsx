@@ -20,6 +20,7 @@ import { Choose } from "./routes/Choose";
 import { CustomersPage, TakeawayQueuePage } from "./routes/Growth";
 import { Reception } from "./routes/Reception";
 import { AdminPage } from "./routes/Admin";
+import { ReservePage } from "./routes/Reserve";
 import { OffersPage } from "./routes/Offers";
 import { GrowthHubPage } from "./routes/GrowthHub";
 import { DnsStepsPage, MenuPage } from "./routes/PublicPages";
@@ -171,6 +172,7 @@ const router = createBrowserRouter([
       { path: "kds", element: <RequireWorkspace only="kitchen"><Kitchen /></RequireWorkspace> },
       { path: "app/qr/print", element: <RequireWorkspace managers><QrPrintPage /></RequireWorkspace> },
       { path: "menu", element: <MenuPage /> },
+      { path: "reserve", element: <ReservePage /> },
       { path: "order", element: <TakeawayOrderPage /> },
       { path: "pickup/:token", element: <PickupStatusPage /> },
       { path: "rewards", element: <RewardsPage /> },

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ArrowDown, ArrowUp, ChefHat, CloudUpload, FileSpreadsheet, Pencil, Plus, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { IMAGE_TYPES, prepareImage } from "@/lib/image";
 import { fmt } from "@/lib/money";
 import { Alert, Badge, Button, Field, Input, Segmented, Select, Spinner } from "@/ui";
 import { ALLERGENS, api, ApiError, type Diet, type Menu as MenuData, type MenuCategory, type MenuItem, type ModifierGroup, type Station } from "../api";
@@ -205,8 +206,10 @@ function ItemDialog({ item, categories, defaultCategory, stations, onClose, onSa
   const f = useForm({
     name: item?.name ?? "", description: item?.description ?? "", price: item ? fromPaise(item.price_paise) : "", category_id: item?.category_id ?? defaultCategory,
     diet: (item?.diet ?? "veg") as Diet, tax_bps: String(item?.tax_bps ?? 500), station_id: item?.station_id ?? (stations.length === 1 ? stations[0].id : ""),
-    prep_minutes: String(item?.prep_minutes ?? 15), allergens: item?.allergens ?? ([] as string[]),
+    prep_minutes: String(item?.prep_minutes ?? 15), allergens: item?.allergens ?? ([] as string[]), name_hi: item?.name_hi ?? "",
   });
+  const [photo, setPhoto] = useState(item?.photo_url ?? null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [groups, setGroups] = useState<GroupDraft[]>(() => (item?.modifier_groups ?? []).map((g: ModifierGroup) => ({
     name: g.name, required: g.min_select > 0, max: String(g.max_select), options: g.options.map((o) => ({ name: o.name, price: o.price_delta_paise ? fromPaise(o.price_delta_paise) : "" })),
   })));
@@ -226,6 +229,7 @@ function ItemDialog({ item, categories, defaultCategory, stations, onClose, onSa
     const body = {
       category_id: v.category_id, name: v.name.trim(), description: v.description.trim(), price_paise: toPaise(v.price), diet: v.diet, tax_bps: Number(v.tax_bps),
       station_id: v.station_id || null, prep_minutes: Number(v.prep_minutes), allergens: v.allergens, available: item?.available ?? true, modifier_groups,
+      name_hi: v.name_hi.trim(),
     };
     onSaved(item ? await api<MenuData>(`/menu/items/${item.id}`, { method: "PUT", body }) : await api<MenuData>("/menu/items", { body }));
     onClose();
@@ -258,6 +262,27 @@ function ItemDialog({ item, categories, defaultCategory, stations, onClose, onSa
         <Field label="Description" name="description" optional>
           {(p) => <Input {...p} maxLength={300} value={f.values.description} onChange={(e) => f.set("description", e.target.value)} />}
         </Field>
+        <Field label="Name in Hindi" name="name_hi" optional hint="Shown to guests who switch the menu to हिंदी.">
+          {(p) => <Input {...p} maxLength={80} lang="hi" value={f.values.name_hi} onChange={(e) => f.set("name_hi", e.target.value)} />}
+        </Field>
+        {item && (
+          <div className="flex flex-wrap items-center gap-3">
+            {photo ? <img src={photo} alt="" className="h-16 w-16 rounded-lg border object-cover" /> : <span className="grid h-16 w-16 place-items-center rounded-lg border bg-surface-2 text-xs text-ink-3">No photo</span>}
+            <label className={cn("inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border px-4 text-sm font-semibold hover:bg-surface-3", photoBusy && "pointer-events-none opacity-60")}>
+              {photoBusy ? <Spinner /> : null}{photo ? "Change photo" : "Add photo"}
+              <input type="file" accept={IMAGE_TYPES.join(",")} className="sr-only" onChange={async (e) => {
+                const file = e.target.files?.[0]; e.target.value = "";
+                if (!file) return;
+                setPhotoBusy(true);
+                try { const d = await api<MenuData>(`/menu/items/${item.id}/photo`, { method: "PUT", body: await prepareImage(file) }); onSaved(d); setPhoto(d.categories.flatMap((c) => c.items).find((x) => x.id === item.id)?.photo_url ?? null); }
+                catch { toast("That photo couldn't be used. Try a smaller PNG or JPEG.", "crit"); }
+                setPhotoBusy(false);
+              }} />
+            </label>
+            {photo && <Button type="button" variant="ghost" onClick={async () => { const d = await api<MenuData>(`/menu/items/${item.id}/photo`, { method: "DELETE" }); onSaved(d); setPhoto(null); }}>Remove photo</Button>}
+            <span className="text-xs text-ink-2">Photos show on the guest menu at once.</span>
+          </div>
+        )}
         <fieldset>
           <legend className="mb-1.5 text-sm font-semibold">Food type</legend>
           <div className="grid grid-cols-3 gap-2">

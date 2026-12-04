@@ -189,12 +189,15 @@ export function Notice({ icon, title, body, action }: { icon: React.ReactNode; t
 export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false, intro }: { menu: LiveMenu | null; error: string | null; cart: CartLine[]; setCart: React.Dispatch<React.SetStateAction<CartLine[]>>; retry: () => void; browseOnly?: boolean; intro?: { title: string; body: string } }) {
   const [query, setQuery] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
+  const [hindi, setHindi] = useState(() => { try { return localStorage.getItem("dc-guest-lang") === "hi"; } catch { return false; } });
+  const hasHindi = (menu?.categories ?? []).some((c) => c.items.some((i) => i.name_hi));
+  const title = (i: LiveMenuItem) => (hindi && i.name_hi ? i.name_hi : i.name);
   const [open, setOpen] = useState<LiveMenuItem | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const refs = useRef<Record<string, HTMLElement | null>>({});
   const q = query.trim().toLowerCase();
   const cats = useMemo(() => (menu?.categories ?? []).map((c) => ({
-    ...c, items: c.items.filter((i) => (!vegOnly || i.diet === "veg") && (!q || `${i.name} ${i.description}`.toLowerCase().includes(q))),
+    ...c, items: c.items.filter((i) => (!vegOnly || i.diet === "veg") && (!q || `${i.name} ${i.name_hi ?? ""} ${i.description}`.toLowerCase().includes(q))),
   })).filter((c) => c.items.length), [menu, vegOnly, q]);
 
   if (error) return <div className="px-5 pt-4"><Alert title="The menu isn't available">{error}</Alert><Button className="mt-4" variant="secondary" onClick={retry}>Try again</Button></div>;
@@ -233,6 +236,8 @@ export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false,
           <button onClick={() => setVegOnly((v) => !v)} aria-pressed={vegOnly} className={cn("flex h-12 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold", vegOnly ? "border-brand bg-brand-soft text-brand-strong" : "text-ink")}>
             <DietMark diet="veg" /> Veg only
           </button>
+          {hasHindi && <button onClick={() => { const v = !hindi; setHindi(v); try { localStorage.setItem("dc-guest-lang", v ? "hi" : "en"); } catch { /* ignore */ } }} aria-pressed={hindi}
+            aria-label={hindi ? "Show the menu in English" : "मेन्यू हिंदी में दिखाएँ"} className={cn("flex h-12 items-center rounded-xl border px-3.5 text-sm font-semibold", hindi ? "border-brand bg-brand-soft text-brand-strong" : "text-ink")}>{hindi ? "English" : "हिंदी"}</button>}
         </div>
       </div>
 
@@ -257,11 +262,13 @@ export function MenuTab({ menu, error, cart, setCart, retry, browseOnly = false,
                 <li key={it.id} className="flex items-start gap-3 py-4">
                   <button onClick={() => it.available && !browseOnly && setOpen(it)} disabled={!it.available || browseOnly} className="min-w-0 flex-1 text-left disabled:cursor-default" aria-label={`${it.name}, ${fmt(it.price_paise)}${it.available ? (browseOnly ? "" : ", details") : ", sold out"}`}>
                     <span className="flex items-center gap-2"><DietMark diet={it.diet} />{!it.available && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-xs font-bold text-ink-2">Sold out</span>}</span>
-                    <span className={cn("mt-1 block text-md font-semibold leading-snug", !it.available && "text-ink-2 line-through")}>{it.name}</span>
+                    <span lang={hindi && it.name_hi ? "hi" : undefined} className={cn("mt-1 block text-md font-semibold leading-snug", !it.available && "text-ink-2 line-through")}>{title(it)}</span>
+                    {hindi && it.name_hi && <span className="block text-xs text-ink-2">{it.name}</span>}
                     <span className="tnum mt-0.5 block text-md font-medium">{fmt(it.price_paise)}</span>
                     {it.description && <span className="mt-1 line-clamp-2 block text-sm text-ink-2">{it.description}</span>}
                     {it.allergens.length > 0 && <span className="mt-1 block text-xs text-ink-2">Contains: {it.allergens.join(", ")}</span>}
                   </button>
+                  {it.photo_url && <img src={it.photo_url} alt="" loading="lazy" className={cn("h-20 w-20 shrink-0 rounded-xl object-cover", !it.available && "opacity-50 grayscale")} />}
                   {!browseOnly && <div className="shrink-0 pt-1">
                     {!it.available ? null : n > 0 ? <Stepper solid qty={n} onChange={(x) => step(it, x)} label={it.name} />
                       : <button onClick={() => add(it)} aria-label={`Add ${it.name}`} className="flex h-10 items-center gap-1 rounded-lg border border-brand/40 bg-surface px-4 text-sm font-extrabold text-brand shadow-card">ADD<Plus size={14} strokeWidth={3} aria-hidden /></button>}

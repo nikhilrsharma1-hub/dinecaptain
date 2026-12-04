@@ -8,23 +8,26 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import text
 
 from .. import live
 from ..audit import audit
 from ..db import tx
-from ..deps import Principal, current_principal
+from ..deps import Principal, client_ip, current_principal
 from ..errors import ApiError, not_found
 from ..events import emit
-from ..schemas import BookingIn, ReservationPatch, SeatIn, WaitlistIn
+from ..ratelimit import hit
+from ..schemas import BookingIn, OnlineBookingIn, PublicBookingIn, ReservationPatch, SeatIn, WaitlistIn
 from .floor import current_outlet
 
 router = APIRouter(prefix="/api/v1/reception", tags=["reception"])
+public = APIRouter(prefix="/api/v1/public", tags=["public"])
+BOOK_AHEAD_DAYS = 60
 
 DESK = (*live.LEADS, "waiter", "cashier")  # whoever stands at the door
 COLS = (
-    "r.id, r.kind, r.name, r.phone, r.party_size, r.starts_at, r.duration_minutes, r.quote_minutes, r.table_id, "
+    "r.id, r.kind, r.source, r.name, r.phone, r.party_size, r.starts_at, r.duration_minutes, r.quote_minutes, r.table_id, "
     "dt.label table_label, r.notes, r.status, r.created_at, r.notified_at, r.seated_at"
 )
 ACTIVE = ("booked", "waiting", "notified")
@@ -107,7 +110,9 @@ async def payload(conn, day: date | None = None) -> dict:
     for u in upcoming:
         held.setdefault(u["table_id"], dict(u))
     live_bookings = [b for b in bookings if b["status"] in ACTIVE]
+    online = (await conn.execute(text("select online_booking from tenants"))).scalar()
     return {
+        "online_booking": online,
         "date": day.isoformat(),
         "timezone": str(tz),
         "bookings": [dict(b) for b in bookings],
@@ -275,3 +280,105 @@ async def seat(rid: uuid.UUID, body: SeatIn, p: Principal = Depends(current_prin
         await emit(conn, tid, "reception", None)
         day = r["starts_at"].astimezone(await _tz(conn, t.outlet_id)).date() if r["starts_at"] else None
         return await payload(conn, day)
+
+
+async def _host_tenant(conn, host: str):
+    t = (await conn.execute(text("select tenant_id, name from app.tenant_for_host(:h)"), {"h": host.split(":")[0]})).first()
+    if t is None:
+        raise ApiError(404, "not_found", "No restaurant at this address.")
+    return t
+
+
+def _open_at(hours: dict | None, local: datetime) -> bool:
+    """True if the restaurant is open at this local time (always true when hours aren't set)."""
+    if not hours:
+        return True
+    day = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")[local.weekday()]
+    hm = local.strftime("%H:%M")
+    return any(a <= hm < b if a < b else (hm >= a or hm < b) for a, b in hours.get(day, []))
+
+
+@public.get("/booking")
+async def booking_info(request: Request, host: str = Query(max_length=253)):
+    """What a guest needs to book online: whether bookings are open, opening hours and the time zone."""
+    hit("public_booking_info", client_ip(request), 60, 60)
+    async with tx() as conn:
+        t = await _host_tenant(conn, host)
+    async with tx(t.tenant_id) as conn:
+        on = (await conn.execute(text("select online_booking from tenants"))).scalar_one()
+        o = (
+            (
+                await conn.execute(
+                    text("select id, name, timezone, hours from outlets where archived_at is null order by created_at limit 1")
+                )
+            )
+            .mappings()
+            .one()
+        )
+    return {
+        "restaurant": t.name,
+        "enabled": on,
+        "branch": o["name"],
+        "timezone": o["timezone"],
+        "hours": o["hours"],
+        "max_party": 20,
+        "days_ahead": BOOK_AHEAD_DAYS,
+    }
+
+
+@public.post("/bookings", status_code=201)
+async def book(body: PublicBookingIn, request: Request):
+    """A guest books a table. It lands on the reception screen; the restaurant calls back if it can't seat them."""
+    hit("public_booking", client_ip(request), 5, 3600)  # a handful per hour per address: enough for a family, too slow for spam
+    async with tx() as conn:
+        t = await _host_tenant(conn, body.host)
+    async with tx(t.tenant_id) as conn:
+        if not (await conn.execute(text("select online_booking from tenants"))).scalar_one():
+            raise ApiError(409, "booking_off", "This restaurant isn't taking bookings online. Please call them.")
+        o = (
+            (await conn.execute(text("select id, timezone, hours from outlets where archived_at is null order by created_at limit 1")))
+            .mappings()
+            .one()
+        )
+        tz = ZoneInfo(o["timezone"]) if o["timezone"] else ZoneInfo("Asia/Kolkata")
+        now = datetime.now(UTC)
+        if body.starts_at < now + timedelta(minutes=30) or body.starts_at > now + timedelta(days=BOOK_AHEAD_DAYS):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Choose a time at least 30 minutes from now.",
+                {"starts_at": f"Between 30 minutes and {BOOK_AHEAD_DAYS} days from now."},
+            )
+        if not _open_at(o["hours"], body.starts_at.astimezone(tz)):
+            raise ApiError(
+                422, "validation_error", "The restaurant is closed then.", {"starts_at": "Choose a time when the restaurant is open."}
+            )
+        rid = (
+            await conn.execute(
+                text(
+                    "insert into reservations (tenant_id, outlet_id, kind, source, name, phone, party_size, starts_at, notes, status) "
+                    "values (:t, :o, 'booking', 'online', :n, :ph, :ps, :s, :no, 'booked') returning id"
+                ),
+                {
+                    "t": t.tenant_id,
+                    "o": o["id"],
+                    "n": body.name,
+                    "ph": body.phone,
+                    "ps": body.party_size,
+                    "s": body.starts_at,
+                    "no": body.notes,
+                },
+            )
+        ).scalar_one()
+        await audit(conn, t.tenant_id, None, "reservation.booked_online", str(rid), {"party": body.party_size})
+        await emit(conn, t.tenant_id, "reception", None)
+    return {"id": rid, "restaurant": t.name, "starts_at": body.starts_at, "party_size": body.party_size}
+
+
+@router.put("/online")
+async def set_online(body: OnlineBookingIn, p: Principal = Depends(current_principal)):
+    tid = p.require_role("owner", "manager")
+    async with tx(tid, p.user_id) as conn:
+        await conn.execute(text("update tenants set online_booking = :e"), {"e": body.enabled})
+        await audit(conn, tid, p.user_id, "reception.online_booking", None, {"enabled": body.enabled})
+        return await payload(conn)

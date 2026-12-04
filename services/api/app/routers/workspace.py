@@ -1,13 +1,11 @@
-import base64
-import binascii
 import json
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .. import live
+from .. import images, live
 from ..audit import audit
 from ..config import get_settings
 from ..db import OUTLET, tx
@@ -116,16 +114,7 @@ async def patch_branding(body: BrandingPatch, p: Principal = Depends(current_pri
 @router.put("/tenant/branding/logo")
 async def put_logo(body: LogoIn, p: Principal = Depends(current_principal)):
     tid = p.require_role(*MANAGERS)
-    try:
-        data = base64.b64decode(body.data, validate=True)
-    except (binascii.Error, ValueError):
-        raise ApiError(422, "validation_error", "That picture couldn't be read.", {"logo": "Choose a PNG, JPEG or WebP picture."}) from None
-    if not data or len(data) > LOGO_MAX:
-        raise ApiError(422, "validation_error", "That picture is too large.", {"logo": "Use a picture under 256 KB."})
-    if not data.startswith(LOGO_MAGIC[body.type]) or (body.type == "image/webp" and data[8:12] != b"WEBP"):
-        raise ApiError(
-            422, "validation_error", "That file isn't the picture type it claims to be.", {"logo": "Choose a PNG, JPEG or WebP picture."}
-        )
+    data = images.decode(body.type, body.data, "logo")
     async with tx(tid, p.user_id) as conn:
         await conn.execute(
             text("update branding set logo = :l, logo_type = :t, logo_updated_at = now(), updated_at = now()"), {"l": data, "t": body.type}
@@ -150,15 +139,7 @@ async def public_logo(tenant_id: uuid.UUID):
         r = (await conn.execute(text("select logo, logo_type from app.tenant_logo(:t)"), {"t": tenant_id})).first()
     if r is None:
         raise ApiError(404, "not_found", "No logo.")
-    return Response(
-        bytes(r.logo),
-        media_type=r.logo_type,
-        headers={
-            "cache-control": "public, max-age=31536000, immutable",
-            "x-content-type-options": "nosniff",
-            "content-security-policy": "default-src 'none'",
-        },
-    )
+    return images.serve(r.logo, r.logo_type)
 
 
 @router.get("/outlets")
