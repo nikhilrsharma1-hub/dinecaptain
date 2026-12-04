@@ -97,6 +97,8 @@ async def test_live_view_links(client, new_client, monkeypatch):
     direct = await add_camera(client, name="Hall", stream_url="rtsp://192.168.1.70:554/live")
     assert (await client.get(f"/api/v1/cameras/{cam['id']}/live")).json()["error"]["code"] == "media_off"
     monkeypatch.setattr(get_settings(), "media_rtsp_internal", "rtsp://dinecaptain-media:8554")
+    assert (await client.get(f"/api/v1/cameras/{cam['id']}/live")).json()["error"]["code"] == "media_off"  # connectors can't publish yet
+    monkeypatch.setattr(get_settings(), "media_publish_url", "rtsp://media.example.com:8322")
     live = (await client.get(f"/api/v1/cameras/{cam['id']}/live")).json()
     assert live["hls_path"].startswith(f"/media/c/{cam['id']}/index.m3u8?token=") and live["expires_in"] == 600
     assert media.verify(live["hls_path"].split("token=")[1], f"c/{cam['id']}", "read")

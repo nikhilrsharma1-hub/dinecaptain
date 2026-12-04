@@ -228,8 +228,8 @@ def worker_stream(camera_id) -> str:
 async def live_view(camera_id: uuid.UUID, p: Principal = Depends(current_principal)):
     """A 10-minute link to watch one camera live (HLS through this site's own address, so nothing else is exposed)."""
     tid = p.require_role(*live.LEADS)
-    if not enabled():
-        raise ApiError(409, "media_off", "Live view isn't switched on for this installation yet.")
+    if not enabled() or not get_settings().media_publish_url:
+        raise ApiError(409, "media_off", "Live video isn't switched on for this installation; the near-live picture view works instead.")
     async with tx(tid, p.user_id) as conn:
         cam = (
             await conn.execute(

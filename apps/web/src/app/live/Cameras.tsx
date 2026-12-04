@@ -155,7 +155,7 @@ export function Cameras() {
 
         <Panel title="Site connectors" sub="Brings cameras on the restaurant's private network to the cloud, sending outward only. It runs no AI, so any small computer will do."
           footer={d.can_manage ? <Button variant="secondary" icon={<Router size={16} aria-hidden />} onClick={() => setModal("connector")}>Add connector</Button> : undefined}>
-          {!d.media.live && <p className="mb-3 text-sm text-ink-2">The connector sends about one picture a second from each camera over ordinary HTTPS, so nothing needs opening on the restaurant's router.</p>}
+          {!(d.media.live && d.media.publish_ready) && <p className="mb-3 text-sm text-ink-2">The connector sends about one picture a second from each camera over ordinary HTTPS, so nothing needs opening on the restaurant's router.</p>}
           {d.connectors.length === 0 ? <p className="text-md text-ink-2">No connector. Use one when you want the cameras read in the cloud, or watched live from anywhere, without a worker at the restaurant.</p> : (
             <ul className="-my-2 divide-y">
               {d.connectors.map((x) => (
@@ -198,7 +198,7 @@ export function Cameras() {
       {modal === "worker" && <WorkerDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "worker" }); }} />}
       {modal === "connector" && <ConnectorDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "connector" }); }} />}
       {token && <TokenDialog token={token.value} kind={token.kind} publishReady={d.media.publish_ready} onClose={() => setToken(null)} />}
-      {watching && <LiveView camera={watching} picture={!d.media.live} onClose={() => setWatching(null)} />}
+      {watching && <LiveView camera={watching} picture={!(d.media.live && d.media.publish_ready)} onClose={() => setWatching(null)} />}
       {pairCode && (
         <Dialog open onClose={() => setPairCode(null)} title={`Pair ${pairCode.name}`} footer={<Button onClick={() => setPairCode(null)}>Done</Button>}>
           <p className="text-sm text-ink-2">On the restaurant computer, run the connector once with this code. It works once, for 15 minutes.</p>

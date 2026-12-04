@@ -58,8 +58,15 @@ class OnnxPoseDetector:
         outs = self.session.get_outputs()
         shapes = [o.shape for o in outs]
         # Expected: boxes (1, N, 5) as x1, y1, x2, y2, score and keypoints (1, N, 17, 3) as x, y, score, in input pixels.
-        if len(outs) != 2 or len(shapes[0]) != 3 or shapes[0][-1] != 5 or len(shapes[1]) != 4 or list(shapes[1][-2:]) != [17, 3]:
+        # Exported models (e.g. OpenMMLab's RTMO) name their sizes instead of fixing them, so check the rank here and the
+        # real sizes on a first run.
+        if len(outs) != 2 or len(shapes[0]) != 3 or len(shapes[1]) != 4:
             raise RuntimeError(f"This model's outputs {shapes} aren't the decoded boxes + 17 keypoints this adapter understands.")
+        import numpy as np
+
+        boxes, kps = self.session.run(None, {self.input: np.full((1, 3, size, size), 114, np.float32)})
+        if boxes.shape[-1] != 5 or kps.shape[-2:] != (17, 3):
+            raise RuntimeError(f"This model gives {boxes.shape} and {kps.shape}; expected boxes (..., 5) and keypoints (..., 17, 3).")
         self.name = f"onnx-pose:{model_path.stem[:40]}"
 
     def detect(self, camera_url: str, frame: Frame) -> list[Person]:

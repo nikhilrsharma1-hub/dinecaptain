@@ -439,7 +439,7 @@ async def worker_config(w: Worker = Depends(current_worker)):
     out = []
     for c in cams:
         if c["source_kind"] == "connector":
-            if media.enabled():
+            if media.enabled() and get_settings().media_publish_url:  # connectors relay video only when they can publish it
                 url, kind, network = media.worker_stream(c["id"]), "rtsp", "onsite"  # video relayed through the cloud media server
             else:
                 url, kind, network = media.frame_path(c["id"]), "picture", "onsite"  # pictures sent over HTTPS by the connector
