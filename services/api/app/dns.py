@@ -7,11 +7,16 @@ import dns.exception
 import dns.resolver
 
 TIMEOUT = 4.0
+# Public resolvers, asked directly: the server's own resolver keeps a "doesn't exist" answer for up to an hour after
+# a restaurant's first check, so a record they have just added would look missing long after it is live.
+PUBLIC = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
 
 
 def _resolver() -> dns.asyncresolver.Resolver:
-    r = dns.asyncresolver.Resolver()
+    r = dns.asyncresolver.Resolver(configure=False)
+    r.nameservers = list(PUBLIC)
     r.lifetime = TIMEOUT
+    r.cache = None
     return r
 
 
