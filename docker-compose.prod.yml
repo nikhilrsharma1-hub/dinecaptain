@@ -50,6 +50,8 @@ services:
       DC_SMTP_FROM: ${DC_SMTP_FROM:-DineCaptain <no-reply@${APP_HOST}>}
       DC_MEDIA_RTSP_INTERNAL: ${MEDIA_RTSP_INTERNAL:-}
       DC_MEDIA_PUBLISH_URL: ${MEDIA_PUBLISH_URL:-}
+      DC_VAPID_PRIVATE_KEY: ${DC_VAPID_PRIVATE_KEY:-}
+      DC_PLATFORM_ADMINS: ${DC_PLATFORM_ADMINS:-}
     depends_on:
       db: { condition: service_healthy }
     healthcheck:
