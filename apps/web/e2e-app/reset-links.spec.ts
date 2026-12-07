@@ -9,7 +9,6 @@ test("a manager hands a waiter who forgot their password a reset link", async ({
   const joiner = await browser.newContext();
   const r = await joiner.request.post("/api/v1/invites/accept", { data: { token: invite.link.split("token=")[1], full_name: "Ravi Kumar", password: PASSWORD } });
   expect(r.ok()).toBeTruthy();
-  await joiner.close();
 
   await page.goto("/app/staff");
   await page.getByRole("button", { name: "Manage Ravi Kumar" }).click();
@@ -21,9 +20,10 @@ test("a manager hands a waiter who forgot their password a reset link", async ({
   const link = await dialog.getByLabel("Password reset link").inputValue();
   expect(link).toMatch(/\/reset-password#token=/);
 
-  // Ravi opens it on his own phone and chooses a new password.
-  const ctx = await browser.newContext();
-  const ravi = await ctx.newPage();
+  // Ravi opens it on his own phone, where he is still signed in, and chooses a new password.
+  const ravi = await joiner.newPage();
+  await ravi.goto("/staff");
+  await expect(ravi).toHaveURL(/\/staff$/);
   await ravi.goto(link);
   await ravi.getByLabel("New password", { exact: true }).fill("Kulfi-On-A-Stick-31");
   await ravi.getByLabel("Confirm new password").fill("Kulfi-On-A-Stick-31");
@@ -33,5 +33,6 @@ test("a manager hands a waiter who forgot their password a reset link", async ({
   await ravi.getByLabel("Password", { exact: true }).fill("Kulfi-On-A-Stick-31");
   await ravi.getByRole("button", { name: "Sign in" }).click();
   await expect(ravi).toHaveURL(/\/staff$/);
-  await ctx.close();
+  await expect(ravi.getByRole("heading", { name: /Tasks|All clear/ }).first()).toBeVisible();
+  await joiner.close();
 });

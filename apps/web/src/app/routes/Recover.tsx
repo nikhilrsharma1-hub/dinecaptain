@@ -4,6 +4,7 @@ import { KeyRound, MailCheck } from "lucide-react";
 import { Alert, Button, Field, Input, PasswordInput, PasswordMeter, Spinner, passwordScore } from "@/ui";
 import { api } from "../api";
 import { AuthLayout } from "../components/AuthLayout";
+import { useSession } from "../session";
 import { useForm } from "../useForm";
 
 /** Tokens arrive in the URL fragment (#token=...) so they never reach server logs or Referer headers. */
@@ -68,6 +69,9 @@ export function ResetPassword() {
   const onSubmit = f.submit(
     async (v) => {
       await api("/auth/reset", { body: { token, password: v.password } });
+      // Whoever was signed in on this device (often the same person, whose sessions the reset just ended) is signed
+      // out here too; otherwise sign-in would bounce back to an app whose session no longer works.
+      if (useSession.getState().me) await useSession.getState().logout();
       nav("/login", { replace: true, state: { notice: "Password changed. Sign in with your new password." } });
     },
     (v) => ({
