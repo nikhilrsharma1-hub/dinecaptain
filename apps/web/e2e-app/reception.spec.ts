@@ -22,6 +22,11 @@ test("the host books a table, runs the waiting list and seats guests", async ({ 
   const booking = page.getByRole("listitem", { name: /^Mehta, 4 guests/ });
   await expect(booking).toBeVisible();
   await expect(page.getByRole("listitem", { name: /held for Mehta/ })).toBeVisible();
+  // On a reception tablet the guest's name and notes must not be cut off by the buttons.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 1024, height: 768 });
+  for (const line of await booking.locator("p.truncate").all()) expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.setViewportSize(size);
 
   // Someone walks in: waiting list, told by WhatsApp-less button, then seated.
   await page.getByRole("button", { name: "Add to waiting list" }).click();

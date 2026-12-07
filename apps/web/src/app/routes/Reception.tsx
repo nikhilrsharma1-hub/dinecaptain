@@ -55,7 +55,7 @@ export function Reception() {
   const free = d.tables.filter((t) => !t.occupied);
 
   return (
-    <Page title="Reception" sub={`${d.counts.bookings} bookings (${d.counts.covers} guests)${isToday ? ` · ${d.counts.waiting} waiting` : ""}`}
+    <Page title="Reception" sub={`${d.counts.bookings} ${d.counts.bookings === 1 ? "booking" : "bookings"} (${d.counts.covers} ${d.counts.covers === 1 ? "guest" : "guests"})${isToday ? ` · ${d.counts.waiting} waiting` : ""}`}
       action={<div className="flex flex-wrap gap-2">
         <Button variant="secondary" icon={<UserPlus size={16} aria-hidden />} onClick={() => setDialog("waitlist")}>Add to waiting list</Button>
         <Button icon={<CalendarPlus size={16} aria-hidden />} onClick={() => setDialog("booking")}>New booking</Button>
@@ -81,7 +81,8 @@ export function Reception() {
               {open.map((b) => (
                 <li key={b.id} className="flex flex-wrap items-center gap-3 py-3" aria-label={`${b.name}, ${b.party_size} guests at ${time(b.starts_at!)}`}>
                   <span className="tnum w-[4.5rem] shrink-0 text-lg font-extrabold">{time(b.starts_at!)}</span>
-                  <div className="min-w-0 flex-1">
+                  {/* At least room for a name; on a narrow column the buttons wrap underneath instead of hiding who it is. */}
+                  <div className="min-w-[11rem] flex-1">
                     <p className="truncate font-bold">{b.name} <span className="font-semibold text-ink-2">· {b.party_size} guests</span>{b.source === "online" && <Badge tone="info" className="ml-2 !text-ink">Online</Badge>}</p>
                     <p className="truncate text-sm text-ink-2">{[b.table_label ? `Table ${b.table_label}` : "No table chosen", b.phone, b.notes].filter(Boolean).join(" · ")}</p>
                   </div>
