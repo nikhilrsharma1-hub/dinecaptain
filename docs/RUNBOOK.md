@@ -25,8 +25,14 @@ DC="docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-f
 - Off-server copies are not set up (owner decision, December 2026).
 
 ## Common support tasks
-- **Owner can't sign in:** they use "Forgot password" (needs SMTP); until email is configured, generate the link from
-  the queued email: `$DC exec -T db psql -U postgres -d dinecaptain -Atc "select body_text from app.email_outbox where to_email='…' order by created_at desc limit 1"`.
+- **Staff member forgot their password:** their manager (or the owner, for a manager) opens Staff → ⋯ → Password
+  reset link and sends it to them (copy or WhatsApp). One use, 24 hours, signs them out everywhere else. Refused when
+  the account also belongs to another restaurant: then the owner of the account uses Forgot password once email is on,
+  or a platform admin helps (below, after checking who they are).
+- **Owner can't sign in:** while email is off, "Forgot password" tells them to contact support (`DC_SUPPORT_CONTACT`).
+  Confirm it's really them (call the number they signed up with), then `/admin` → Owner reset link, note how you
+  checked, and send the link to that confirmed number. It is recorded in the restaurant's audit log. Reset links are
+  never logged or kept in the email outbox, so don't look for them there.
 - **Custom domain stuck:** Settings → Your own domain shows what is missing; records must resolve on public DNS.
 - **Connector offline:** on the restaurant PC, check it is running (`python3 dcconnector.py --api …`); make a new pair code from Cameras → Site connectors → Pair if its token was revoked.
 - **Suspend a restaurant:** `/admin` → Suspend (staff lose access at once; reactivate any time).

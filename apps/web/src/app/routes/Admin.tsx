@@ -4,7 +4,9 @@ import { ArrowLeft, Building2 } from "lucide-react";
 import { fmt } from "@/lib/money";
 import { Badge, Button, Input } from "@/ui";
 import { api, ApiError } from "../api";
+import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
+import { ShareLink } from "../components/ShareLink";
 import { toast } from "../toast";
 import { useApi } from "../useApi";
 
@@ -24,6 +26,7 @@ export function AdminPage() {
   const health = useApi<Health>("/admin/health");
   const [data, setData] = useState<AdminData | null>(null);
   const [q, setQ] = useState("");
+  const [reset, setReset] = useState<{ link: string; expires_in_hours: number; email: string; restaurant: string } | null>(null);
   useEffect(() => { if (r.data) setData(r.data); }, [r.data]);
   useEffect(() => { document.title = "DineCaptain admin"; }, []);
   if (!data) return <Page title="Restaurants"><Loading error={r.error} /></Page>;
@@ -31,6 +34,12 @@ export function AdminPage() {
     const reason = window.prompt(status === "suspended" ? `Why suspend ${t.name}? Their staff lose access at once.` : `Why reactivate ${t.name}?`);
     if (!reason || reason.trim().length < 3) return;
     try { setData(await api<AdminData>(`/admin/tenants/${t.id}/status`, { body: { status, reason: reason.trim() } })); toast(status === "suspended" ? "Suspended" : "Reactivated"); }
+    catch (e) { toast(e instanceof ApiError ? e.message : "Didn't work.", "crit"); }
+  };
+  const ownerLink = async (t: AdminTenant) => {
+    const reason = window.prompt(`Password reset link for the owner of ${t.name} (${t.owner_email ?? "no owner"}). First confirm it's really them, for example by calling them. Note how you checked:`);
+    if (!reason || reason.trim().length < 3) return;
+    try { setReset({ ...(await api<{ link: string; expires_in_hours: number; email: string }>(`/admin/tenants/${t.id}/owner-reset-link`, { body: { reason: reason.trim() } })), restaurant: t.name }); }
     catch (e) { toast(e instanceof ApiError ? e.message : "Didn't work.", "crit"); }
   };
   const shown = data.tenants.filter((t) => `${t.name} ${t.slug} ${t.owner_email ?? ""} ${t.host ?? ""}`.toLowerCase().includes(q.toLowerCase()));
@@ -68,9 +77,11 @@ export function AdminPage() {
                   <td className="tnum px-4 py-3 text-right">{fmt(t.paid_7d_paise)}</td>
                   <td className="px-4 py-3 text-ink-2">{day(t.last_order_at)}</td>
                   <td className="px-4 py-3"><Badge tone={t.status === "active" ? "ok" : "crit"} className="!text-ink">{t.status}</Badge></td>
-                  <td className="px-4 py-3 text-right">{t.status === "active"
-                    ? <Button size="sm" variant="ghost" onClick={() => void change(t, "suspended")}>Suspend</Button>
-                    : t.status === "suspended" ? <Button size="sm" variant="secondary" onClick={() => void change(t, "active")}>Reactivate</Button> : null}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right">
+                    {t.owner_email && t.status !== "closed" && <Button size="sm" variant="ghost" onClick={() => void ownerLink(t)}>Owner reset link</Button>}
+                    {t.status === "active"
+                      ? <Button size="sm" variant="ghost" onClick={() => void change(t, "suspended")}>Suspend</Button>
+                      : t.status === "suspended" ? <Button size="sm" variant="secondary" onClick={() => void change(t, "active")}>Reactivate</Button> : null}</td>
                 </tr>
               ))}
             </tbody>
@@ -78,6 +89,15 @@ export function AdminPage() {
           {shown.length === 0 && <p className="p-6 text-center text-ink-2">No restaurants match.</p>}
         </div>
       </Panel>
+      <Dialog open={!!reset} onClose={() => setReset(null)} title="Owner password reset link" footer={<Button data-autofocus onClick={() => setReset(null)}>Done</Button>}>
+        {reset && (
+          <div className="grid gap-4">
+            <p className="text-ink-2">For <strong className="text-ink">{reset.email}</strong>, owner of {reset.restaurant}. Opening it lets them choose a new password and signs them out everywhere else. It works once, for {reset.expires_in_hours} hours. This is recorded in the restaurant's audit log.</p>
+            <ShareLink link={reset.link} label="Owner password reset link" message="Your DineCaptain password reset link (works once):"
+              note="Anyone with this link can take over this owner's account. Send it only to the number or person you confirmed." />
+          </div>
+        )}
+      </Dialog>
     </Page>
   );
 }

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 24 * 14
     session_idle_hours: int = 24 * 3
     reset_ttl_minutes: int = 30
+    reset_link_hours: int = 24  # links a manager or platform admin hands over in person
     invite_ttl_hours: int = 72
 
     smtp_host: str | None = None
@@ -61,6 +62,7 @@ class Settings(BaseSettings):
     vapid_private_key: str = ""
     # DineCaptain's own team: comma-separated emails that may open the platform admin (/admin).
     platform_admins: str = ""
+    support_contact: str = ""  # shown to locked-out owners when email is off, e.g. "WhatsApp +91 98xxxxxxx"
 
     def is_platform_admin(self, email: str | None) -> bool:
         wanted = {e.strip().lower() for e in self.platform_admins.split(",") if e.strip()}
@@ -86,6 +88,11 @@ class Settings(BaseSettings):
     @property
     def is_prod(self) -> bool:
         return self.env in ("staging", "production")
+
+    @property
+    def email_on(self) -> bool:
+        """Emails reach people: SMTP is set, or this is a developer machine (emails are written to the log)."""
+        return bool(self.smtp_host) or not self.is_prod
 
 
 @lru_cache

@@ -52,6 +52,7 @@ services:
       DC_MEDIA_PUBLISH_URL: ${MEDIA_PUBLISH_URL:-}
       DC_VAPID_PRIVATE_KEY: ${DC_VAPID_PRIVATE_KEY:-}
       DC_PLATFORM_ADMINS: ${DC_PLATFORM_ADMINS:-}
+      DC_SUPPORT_CONTACT: ${DC_SUPPORT_CONTACT:-}
     depends_on:
       db: { condition: service_healthy }
     healthcheck:

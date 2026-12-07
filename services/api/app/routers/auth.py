@@ -230,22 +230,31 @@ async def choose_branch(body: BranchIn, p: Principal = Depends(current_principal
     return await me_payload(p.user_id, tid, p.role)
 
 
+async def issue_reset_link(conn, user_id: uuid.UUID, minutes: int) -> str:
+    """A one-time link that sets a new password. Any earlier unused link for the account stops working."""
+    s = get_settings()
+    token = new_token()
+    await conn.execute(text("update auth.password_resets set used_at = now() where user_id = :u and used_at is null"), {"u": user_id})
+    await conn.execute(
+        text("insert into auth.password_resets (user_id, token_hash, expires_at) values (:u, :h, :x)"),
+        {"u": user_id, "h": token_hash(token), "x": datetime.now(UTC) + timedelta(minutes=minutes)},
+    )
+    return f"{s.public_app_url}/reset-password#token={token}"
+
+
 @router.post("/forgot", status_code=202)
 async def forgot(body: ForgotIn, request: Request):
-    """Always 202, whether or not the email has an account (no account enumeration)."""
+    """Always 202, whether or not the email has an account (no account enumeration). `email` says whether this
+    service sends email at all; when it doesn't, no link is made and the page tells people to ask their manager."""
     hit("forgot-ip", client_ip(request), 10, 3600)
     hit("forgot", body.email, 3, 3600)
     s = get_settings()
+    if not s.email_on:
+        return {"ok": True, "email": False, "support": s.support_contact or None}
     async with tx() as conn:
         u = (await conn.execute(text("select id from auth.users where email = :e and disabled_at is null"), {"e": body.email})).first()
         if u:
-            token = new_token()
-            await conn.execute(text("update auth.password_resets set used_at = now() where user_id = :u and used_at is null"), {"u": u.id})
-            await conn.execute(
-                text("insert into auth.password_resets (user_id, token_hash, expires_at) values (:u, :h, :x)"),
-                {"u": u.id, "h": token_hash(token), "x": datetime.now(UTC) + timedelta(minutes=s.reset_ttl_minutes)},
-            )
-            link = f"{s.public_app_url}/reset-password#token={token}"
+            link = await issue_reset_link(conn, u.id, s.reset_ttl_minutes)
             await enqueue(
                 conn,
                 body.email,
@@ -255,7 +264,7 @@ async def forgot(body: ForgotIn, request: Request):
                 "Your password stays the same.",
                 "password_reset",
             )
-    return {"ok": True}
+    return {"ok": True, "email": True}
 
 
 @router.post("/reset", status_code=204)

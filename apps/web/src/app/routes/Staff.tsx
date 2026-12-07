@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { Check, Copy, Mail, MoreHorizontal, UserPlus } from "lucide-react";
+import { Check, KeyRound, Mail, MoreHorizontal, UserPlus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Alert, Avatar, Badge, Button, Field, Input, Segmented, Spinner } from "@/ui";
 import { api, ROLE_HINT, ROLE_LABEL, type Invite, type Member, type Role } from "../api";
 import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
+import { ShareLink } from "../components/ShareLink";
 import { StepBanner } from "../components/StepBanner";
 import { useSession } from "../session";
 import { toast } from "../toast";
@@ -47,7 +48,7 @@ export function Staff() {
             </ul>
           </Panel>
 
-          <Panel title={`Pending invites (${staff.data.invites.length})`} sub="Invites last 3 days. People join by opening the link we email them.">
+          <Panel title={`Pending invites (${staff.data.invites.length})`} sub="Invites last 3 days. People join by opening their invite link.">
             {staff.data.invites.length === 0 ? (
               <div className="flex flex-col items-center py-6 text-center">
                 <span className="grid h-12 w-12 place-items-center rounded-full bg-surface-3 text-ink-3"><Mail size={22} aria-hidden /></span>
@@ -85,12 +86,24 @@ export function Staff() {
 function MemberRow({ m, self, viewerRole, onChanged }: { m: Member; self: boolean; viewerRole: Role; onChanged: (d: { members: Member[]; invites: Invite[] }) => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reset, setReset] = useState<{ link: string; expires_in_hours: number; name: string } | null>(null);
   const editable = !self && m.role !== "owner" && (viewerRole === "owner" || m.role !== "manager");
   const update = async (body: { role?: InviteRole; status?: "active" | "disabled" }) => {
     setBusy(true);
     try {
       onChanged(await api(`/staff/${m.user_id}`, { method: "PATCH", body }));
       toast(body.status === "disabled" ? `${m.full_name || m.email} can no longer sign in here` : body.status === "active" ? "Access restored" : "Role updated");
+    } catch (e) {
+      toast((e as Error).message, "crit");
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+  const resetLink = async () => {
+    setBusy(true);
+    try {
+      setReset(await api(`/staff/${m.user_id}/reset-link`, { method: "POST" }));
     } catch (e) {
       toast((e as Error).message, "crit");
     } finally {
@@ -120,6 +133,12 @@ function MemberRow({ m, self, viewerRole, onChanged }: { m: Member; self: boolea
                 </button>
               ))}
               <div className="my-1 h-px bg-line" />
+              {m.status === "active" && (
+                <button role="menuitem" onClick={() => void resetLink()}
+                  className="flex h-9 w-full items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-surface-3 hover:text-ink">
+                  <KeyRound size={15} aria-hidden /> Password reset link
+                </button>
+              )}
               <button role="menuitem" onClick={() => update({ status: m.status === "active" ? "disabled" : "active" })}
                 className={cn("flex h-9 w-full items-center rounded-md px-3 text-sm font-semibold hover:bg-surface-3", m.status === "active" ? "text-crit" : "text-ok")}>
                 {m.status === "active" ? "Deactivate access" : "Restore access"}
@@ -128,42 +147,46 @@ function MemberRow({ m, self, viewerRole, onChanged }: { m: Member; self: boolea
           )}
         </div>
       )}
+      <Dialog open={!!reset} onClose={() => setReset(null)} title="Password reset link" footer={<Button data-autofocus onClick={() => setReset(null)}>Done</Button>}>
+        {reset && (
+          <div className="grid gap-4">
+            <p className="text-ink-2">Give this link to <strong className="text-ink">{reset.name}</strong>. Opening it lets them choose a new password, and signs them out everywhere else. It works once, for {reset.expires_in_hours} hours.</p>
+            <ShareLink link={reset.link} label="Password reset link" message="Your DineCaptain password reset link (works once):"
+              note="Anyone with this link can set this person's password, so only send it to them. Closing this window doesn't cancel it; making a new link does." />
+          </div>
+        )}
+      </Dialog>
     </li>
   );
 }
 
 function InviteDialog({ open, onClose, onInvited, canInviteManager }: { open: boolean; onClose: () => void; onInvited: (i: Invite) => void; canInviteManager: boolean }) {
   const f = useForm({ email: "", role: "waiter" as InviteRole });
-  const [sent, setSent] = useState<{ email: string; link: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const close = () => { setSent(null); setCopied(false); f.set("email", ""); onClose(); };
+  const [sent, setSent] = useState<{ email: string; link: string; emailed: boolean } | null>(null);
+  const close = () => { setSent(null); f.set("email", ""); onClose(); };
   const onSubmit = f.submit(
     async (v) => {
-      const inv = await api<Invite & { link: string }>("/staff/invites", { body: v });
+      const inv = await api<Invite & { link: string; emailed: boolean }>("/staff/invites", { body: v });
       onInvited(inv);
-      setSent({ email: inv.email, link: inv.link });
+      setSent({ email: inv.email, link: inv.link, emailed: inv.emailed });
     },
     (v) => ({ email: /^\S+@\S+\.\S+$/.test(v.email) ? undefined : "Enter a valid email address." }),
   );
   return (
-    <Dialog open={open} onClose={close} title={sent ? "Invite sent" : "Invite staff"}
+    <Dialog open={open} onClose={close} title={sent ? (sent.emailed ? "Invite sent" : "Invite ready") : "Invite staff"}
       footer={sent ? (
-        <><Button variant="secondary" onClick={() => { setSent(null); setCopied(false); f.set("email", ""); }}>Invite another</Button><Button data-autofocus onClick={close}>Done</Button></>
+        <><Button variant="secondary" onClick={() => { setSent(null); f.set("email", ""); }}>Invite another</Button><Button data-autofocus onClick={close}>Done</Button></>
       ) : (
         <><Button variant="secondary" onClick={close}>Cancel</Button><Button type="submit" form="invite-form" disabled={f.busy} icon={f.busy ? <Spinner /> : undefined}>Send invite</Button></>
       )}>
       {sent ? (
         <div className="grid gap-4">
-          <Alert tone="ok" title={`We've emailed ${sent.email}`}>They can join by opening the link. It works for 3 days.</Alert>
+          {sent.emailed
+            ? <Alert tone="ok" title={`We've emailed ${sent.email}`}>They can join by opening the link. It works for 3 days.</Alert>
+            : <Alert tone="info" title={`Send this link to ${sent.email}`}>They join by opening it. It works for 3 days.</Alert>}
           <div>
-            <p className="text-sm font-semibold">Or share the link yourself</p>
-            <div className="mt-2 flex gap-2">
-              <input readOnly value={sent.link} aria-label="Invite link" className="h-10 min-w-0 flex-1 rounded-md border bg-surface-2 px-3 font-mono text-xs text-ink-2" onClick={(e) => e.currentTarget.select()} />
-              <Button variant="secondary" icon={copied ? <Check size={16} /> : <Copy size={16} />} onClick={async () => {
-                try { await navigator.clipboard.writeText(sent.link); setCopied(true); } catch { toast("Couldn't copy. Select the link and copy it.", "crit"); }
-              }}>{copied ? "Copied" : "Copy"}</Button>
-            </div>
-            <p className="mt-2 text-xs text-ink-3">Anyone with this link can join as this role, so only send it to them.</p>
+            {sent.emailed && <p className="mb-2 text-sm font-semibold">Or share the link yourself</p>}
+            <ShareLink link={sent.link} label="Invite link" message="Join our team on DineCaptain:" note="Anyone with this link can join as this role, so only send it to them." />
           </div>
         </div>
       ) : (

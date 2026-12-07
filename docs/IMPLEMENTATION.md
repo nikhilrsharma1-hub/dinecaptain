@@ -275,3 +275,21 @@ From the gap analysis against the blueprint and growth addendum (email, payment 
 Corrections to the gap analysis found while building: equal/custom bill splits, person tracking in the vision worker, member self-deletion and customer export already existed.
 
 Still not done: P1/P2 camera modules (entry/exit, waiter visits, food pass, safety, hygiene) need real footage to build and validate; stock per branch; native app for locked-screen alerts.
+
+## Password reset without email (done, 2026-12-07)
+
+Found in the gap check: with email off, nobody could recover a forgotten password, and "Forgot password" still made a
+reset link that a live server wrote to its log.
+
+- [x] Managers make a one-time reset link (24 hours) for their staff from Staff → ⋯ → Password reset link, to copy or
+  send on WhatsApp; the owner also for managers. Never for the owner, never for yourself, never for an account that
+  also belongs to another restaurant (migration 0024: `app.user_other_tenants`). Audited.
+- [x] Platform admins make an owner's reset link from `/admin` with a note of how they checked who it is; audited in
+  that restaurant's log (`app.tenant_owner`).
+- [x] With email off on a live server, Forgot password makes no link and tells staff to ask their manager and owners
+  to contact support (`DC_SUPPORT_CONTACT`). Staff invites say "Send this link" instead of claiming an email was sent.
+- [x] A live server without SMTP never logs email contents; a delivered reset email keeps no link in the outbox, and
+  migration 0024 removed the ones already there.
+- [x] Tests: 6 API tests (hand-over and sign-out, who may reset whom, shared accounts refused, owner link by platform
+  admin with audit, live server without email, no link kept after delivery) and a browser flow (manager to waiter).
+

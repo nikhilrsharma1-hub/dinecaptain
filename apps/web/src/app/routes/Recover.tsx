@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { MailCheck } from "lucide-react";
+import { KeyRound, MailCheck } from "lucide-react";
 import { Alert, Button, Field, Input, PasswordInput, PasswordMeter, Spinner, passwordScore } from "@/ui";
 import { api } from "../api";
 import { AuthLayout } from "../components/AuthLayout";
@@ -11,14 +11,29 @@ export const tokenFromHash = () => new URLSearchParams(window.location.hash.slic
 
 export function ForgotPassword() {
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [noEmail, setNoEmail] = useState<{ support: string | null } | null>(null);
   const f = useForm({ email: "" });
   const onSubmit = f.submit(
     async (v) => {
-      await api("/auth/forgot", { body: v });
-      setSentTo(v.email);
+      const r = await api<{ email?: boolean; support?: string | null }>("/auth/forgot", { body: v });
+      if (r.email === false) setNoEmail({ support: r.support ?? null });
+      else setSentTo(v.email);
     },
     (v) => ({ email: /^\S+@\S+\.\S+$/.test(v.email) ? undefined : "Enter a valid email address." }),
   );
+  if (noEmail)
+    return (
+      <AuthLayout title="Ask for a reset link" footer={<Link to="/login" className="font-bold text-brand hover:underline">Back to sign in</Link>}>
+        <div className="flex gap-4 rounded-xl border bg-surface p-5">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-brand-soft text-brand"><KeyRound size={22} aria-hidden /></span>
+          <div className="text-md text-ink-2">
+            <p>We don't send reset emails yet.</p>
+            <p className="mt-2"><strong className="text-ink">Staff:</strong> ask your manager or the restaurant owner. They can make you a reset link from Staff in DineCaptain.</p>
+            <p className="mt-2"><strong className="text-ink">Restaurant owners:</strong> contact DineCaptain support{noEmail.support ? <> (<strong className="text-ink">{noEmail.support}</strong>)</> : null}. We'll confirm it's you, then send you a link.</p>
+          </div>
+        </div>
+      </AuthLayout>
+    );
   if (sentTo)
     return (
       <AuthLayout title="Check your email" footer={<Link to="/login" className="font-bold text-brand hover:underline">Back to sign in</Link>}>

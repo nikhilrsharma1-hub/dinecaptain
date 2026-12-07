@@ -54,12 +54,19 @@ async def deliver_pending(limit: int = 20) -> int:
                 if s.smtp_host:
                     await _send(r.to_email, r.subject, r.body_text)
                     note = None
-                else:
-                    # No SMTP configured (local dev): log it so the developer can follow the link.
+                elif not s.is_prod:
+                    # No SMTP on a developer machine: log it so the developer can follow the link.
                     log.info("email.dev_logged", to=r.to_email, kind=r.kind, subject=r.subject, body=r.body_text)
                     note = "dev: logged, not sent"
+                else:
+                    # A live server without SMTP never writes an email's contents (links, codes) to its logs.
+                    log.info("email.not_sent_no_smtp", kind=r.kind)
+                    note = "no SMTP: not sent"
                 await conn.execute(
-                    text("update app.email_outbox set sent_at = now(), attempts = attempts + 1, last_error = :e where id = :id"),
+                    text(
+                        "update app.email_outbox set sent_at = now(), attempts = attempts + 1, last_error = :e, "
+                        "body_text = case when kind = 'password_reset' then '(reset link removed)' else body_text end where id = :id"
+                    ),
                     {"id": r.id, "e": note},
                 )
                 sent += 1

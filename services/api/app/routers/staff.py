@@ -16,7 +16,7 @@ from ..mail import enqueue
 from ..ratelimit import hit
 from ..schemas import AcceptInviteIn, InviteIn, MemberPatch, StaffAvailabilityIn
 from ..security import hash_password, new_token, password_problem, token_hash, verify_password
-from .auth import me_payload
+from .auth import issue_reset_link, me_payload
 
 router = APIRouter(prefix="/api/v1", tags=["staff"])
 
@@ -105,17 +105,18 @@ async def invite(body: InviteIn, p: Principal = Depends(current_principal)):
         )
         tname = (await conn.execute(text("select name from tenants"))).scalar_one()
         link = f"{s.public_app_url}/join#token={token}"
-        await enqueue(
-            conn,
-            body.email,
-            f"You're invited to join {tname} on DineCaptain",
-            f"{tname} has invited you to join their team as {ROLE_LABEL[body.role]}.\n\nAccept the invite "
-            f"(valid for {s.invite_ttl_hours // 24} days):\n{link}\n",
-            "invite",
-        )
+        if s.email_on:
+            await enqueue(
+                conn,
+                body.email,
+                f"You're invited to join {tname} on DineCaptain",
+                f"{tname} has invited you to join their team as {ROLE_LABEL[body.role]}.\n\nAccept the invite "
+                f"(valid for {s.invite_ttl_hours // 24} days):\n{link}\n",
+                "invite",
+            )
         await audit(conn, tid, p.user_id, "invite.created", body.email, {"role": body.role})
     # The link is returned once to the person who created it, so they can also share it directly (e.g. on WhatsApp).
-    return dict(row) | {"expired": False, "link": link}
+    return dict(row) | {"expired": False, "link": link, "emailed": s.email_on}
 
 
 @router.delete("/staff/invites/{invite_id}", status_code=204)
@@ -159,6 +160,46 @@ async def patch_member(user_id: uuid.UUID, body: MemberPatch, p: Principal = Dep
             )
         await audit(conn, tid, p.user_id, "member.updated", str(user_id), body.model_dump(exclude_none=True))
     return await list_staff(p)
+
+
+@router.post("/staff/{user_id}/reset-link")
+async def staff_reset_link(user_id: uuid.UUID, p: Principal = Depends(current_principal)):
+    """A one-time link (24 hours) for a team member who forgot their password, for the manager to hand over in
+    person or on WhatsApp. Managers reset staff, the owner also resets managers; nobody resets the owner here.
+    Accounts that also belong to another restaurant are refused: one restaurant can't take over another's account."""
+    tid = p.require_role(*MANAGERS)
+    hit("staff-reset", str(p.user_id), 20, 3600)
+    if user_id == p.user_id:
+        raise ApiError(409, "self_change", "Change your own password from your account menu.")
+    s = get_settings()
+    async with tx(tid, p.user_id) as conn:
+        m = (
+            await conn.execute(
+                text(
+                    "select m.role, m.status, u.email, coalesce(pr.full_name, '') full_name from tenant_memberships m "
+                    "join auth.users u on u.id = m.user_id left join profiles pr on pr.user_id = m.user_id where m.user_id = :u"
+                ),
+                {"u": user_id},
+            )
+        ).first()
+        if m is None:
+            raise ApiError(404, "not_found", "Team member not found.")
+        if m.role == "owner":
+            raise ApiError(403, "forbidden", "The owner's password can't be reset here. Contact DineCaptain support.")
+        if m.role == "manager" and p.role != "owner":
+            raise ApiError(403, "forbidden", "Only the owner can reset a manager's password.")
+        if m.status != "active":
+            raise ApiError(409, "not_active", "Turn this person's access back on first.")
+        if (await conn.execute(text("select app.user_other_tenants(:u, :t)"), {"u": user_id, "t": tid})).scalar_one():
+            raise ApiError(
+                409,
+                "shared_account",
+                "This account is also used at another restaurant, so it can't be reset from here. "
+                "Ask them to use Forgot password, or contact DineCaptain support.",
+            )
+        link = await issue_reset_link(conn, user_id, s.reset_link_hours * 60)
+        await audit(conn, tid, p.user_id, "member.reset_link", str(user_id))
+    return {"link": link, "expires_in_hours": s.reset_link_hours, "name": m.full_name or m.email}
 
 
 @router.put("/staff/availability")
