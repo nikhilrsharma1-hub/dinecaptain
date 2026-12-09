@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     # media_publish_url: where site connectors push, e.g. rtsps://media.example.com:8322 (needs an open port)
     media_rtsp_internal: str = ""
     media_publish_url: str = ""
+    # The published connector downloads (manifest.json and the files), mounted read-only.
+    connector_downloads_dir: str = "/srv/connector"
     # Web Push to staff phones: a P-256 private key as 32 bytes, base64url. Empty switches push off.
     #   python3 -c "from cryptography.hazmat.primitives.asymmetric import ec; import base64; k=ec.generate_private_key(ec.SECP256R1()); print(base64.urlsafe_b64encode(k.private_numbers().private_value.to_bytes(32,'big')).decode().rstrip('='))"
     vapid_private_key: str = ""

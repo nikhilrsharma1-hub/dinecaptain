@@ -208,10 +208,20 @@ export interface Camera {
   zones: { table_id: string; polygon: Polygon }[];
   seen: { table_id: string; state: "occupied" | "vacant"; guest_count: number; confidence: number; observed_at: string }[];
 }
+export type FoundDevice = { host: string; vendor: "hikvision" | "dahua" | "generic"; model: string; name: string; recorder: boolean; rtsp_open: boolean; activated: boolean };
+export type ConnectorRead = {
+  id: string; host: string; status: "waiting" | "sent" | "done" | "failed" | "added"; error: string | null; created_at: string; can_add: boolean;
+  result: { model: string; name: string; rtsp_open: boolean; cameras: { number: number; name: string; online: boolean; added: boolean }[] } | null;
+};
+export type SiteConnector = {
+  id: string; name: string; version: string; platform: string; created_at: string; last_seen_at: string | null; online: boolean; paired: boolean;
+  pair_expires_at: string | null; scanning: boolean; found: { devices: FoundDevice[]; networks: string[]; checked_every_address: boolean } | null;
+  found_at: string | null; reads: ConnectorRead[]; downloads: { version: string | null; platforms: { id: string; label: string; size: number | null }[] };
+};
 export interface CamerasData {
   cameras: Camera[]; tables: { id: string; label: string; section_id: string; seats: number }[]; sections: { id: string; name: string }[];
   workers: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean }[];
-  connectors: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean }[];
+  connectors: SiteConnector[];
   media: { live: boolean; publish_ready: boolean };
   recent: { id: string; kind: VisionModule; confidence: number; outcome: string; observed_at: string; state: string | null; table_label: string | null; camera: string }[];
   can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; publish_ready?: boolean; now: string;

@@ -31,6 +31,9 @@ services:
     image: dinecaptain-api:${RELEASE:-local}
     build: ./services/api
     restart: unless-stopped
+    volumes:
+      # Connector downloads, fetched by infra/deploy/fetch-connector.sh (read-only here).
+      - ${CONNECTOR_DOWNLOADS:-./downloads/connector}:/srv/connector:ro
     environment:
       DC_ENV: ${DC_ENV:-production}
       DC_DATABASE_URL: postgresql+asyncpg://dc_app:${DC_APP_PASSWORD}@db:5432/dinecaptain

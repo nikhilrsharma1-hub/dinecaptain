@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Cctv, Check, Copy, Hand, KeyRound, LayoutGrid, Pencil, Play, Plus, Router, Server, Trash2, Users } from "lucide-react";
+import { Cctv, Check, Copy, Hand, KeyRound, LayoutGrid, Pencil, Play, Plus, Search, Server, Trash2, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ago, clock } from "@/lib/time";
 import { Alert, Badge, Button, Field, Input, Select, Spinner, type Tone } from "@/ui";
@@ -10,6 +10,7 @@ import { Dialog } from "../components/Dialog";
 import { Loading, Page, Panel } from "../components/Page";
 import { toast } from "../toast";
 import { useForm } from "../useForm";
+import { Connectors } from "./Connectors";
 import { LiveView } from "./LiveView";
 import { useLive } from "./useLive";
 
@@ -36,9 +37,8 @@ const OUTCOME: Record<string, string> = {
 export function Cameras() {
   const live = useLive<CamerasData>("/cameras", "/ops/events");
   const [modal, setModal] = useState<null | "add" | "worker" | "connector" | { edit: Camera }>(null);
-  const [token, setToken] = useState<{ value: string; kind: "worker" | "connector" } | null>(null);
+  const [token, setToken] = useState<{ value: string; kind: "worker" } | null>(null);
   const [watching, setWatching] = useState<Camera | null>(null);
-  const [pairCode, setPairCode] = useState<{ name: string; code: string } | null>(null);
   const d = live.data;
   if (!d) return <Page title="Cameras"><Loading error={live.error} /></Page>;
 
@@ -68,7 +68,12 @@ export function Cameras() {
             <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand"><Cctv size={26} aria-hidden /></span>
             <h2 className="mt-4 text-lg font-bold">No cameras yet</h2>
             <p className="mt-1 text-md text-ink-2">Everything works without them. Add one when you want raised hands and seated guests noticed automatically.</p>
-            {d.can_manage && <Button className="mt-5" size="lg" onClick={() => setModal("add")}>Add your first camera</Button>}
+            {d.can_manage && (
+              <div className="mt-5 flex flex-col items-center gap-2">
+                <Button size="lg" icon={<Search size={18} aria-hidden />} onClick={() => setModal(d.connectors.length ? "add" : "connector")}>{d.connectors.length ? "Add your first camera" : "Find my cameras automatically"}</Button>
+                {d.connectors.length === 0 && <button className="text-sm font-semibold text-brand hover:underline" onClick={() => setModal("add")}>Or type a camera's address</button>}
+              </div>
+            )}
           </div>
         </Panel>
       ) : (
@@ -131,6 +136,8 @@ export function Cameras() {
         </ul>
       )}
 
+      <Connectors data={d} age={live.age} onData={live.accept} onAdd={() => setModal("connector")} />
+
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
         <Panel title="Vision workers" sub="The program that reads the cameras. It runs on a small computer at the restaurant, or in the cloud."
           footer={d.can_manage ? <Button variant="secondary" icon={<KeyRound size={16} aria-hidden />} onClick={() => setModal("worker")}>Add worker</Button> : undefined}>
@@ -146,32 +153,6 @@ export function Cameras() {
                   {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Revoke ${w.name}`} onClick={async () => {
                     if (await confirmAsk({ title: `Revoke ${w.name}?`, body: "Its token stops working at once. Cameras it was reading go offline until another worker takes over.", cta: "Revoke", danger: true }))
                       await send(`/vision/workers/${w.id}`, { method: "DELETE" }, "Worker revoked");
-                  }}>Revoke</Button>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-
-        <Panel title="Site connectors" sub="Brings cameras on the restaurant's private network to the cloud, sending outward only. It runs no AI, so any small computer will do."
-          footer={d.can_manage ? <Button variant="secondary" icon={<Router size={16} aria-hidden />} onClick={() => setModal("connector")}>Add connector</Button> : undefined}>
-          {!(d.media.live && d.media.publish_ready) && <p className="mb-3 text-sm text-ink-2">The connector sends about one picture a second from each camera over ordinary HTTPS, so nothing needs opening on the restaurant's router.</p>}
-          {d.connectors.length === 0 ? <p className="text-md text-ink-2">No connector. Use one when you want the cameras read in the cloud, or watched live from anywhere, without a worker at the restaurant.</p> : (
-            <ul className="-my-2 divide-y">
-              {d.connectors.map((x) => (
-                <li key={x.id} className="flex items-center gap-3 py-3">
-                  <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl", x.online ? "bg-ok-soft text-ink" : "bg-surface-3 text-ink-2")}><Router size={18} aria-hidden /></span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-base font-bold">{x.name}</p>
-                    <p className="text-sm text-ink-2">{x.online ? "Connected" : x.last_seen_at ? `Last heard from ${ago(live.age(x.last_seen_at))}` : "Never connected"}{x.version && ` · version ${x.version}`} · {d.cameras.filter((c) => c.connector_id === x.id).length} cameras</p>
-                  </div>
-                  {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Pair ${x.name}`} onClick={async () => {
-                    try { const r = await api<{ code: string }>(`/vision/connectors/${x.id}/pair-code`, { method: "POST" }); setPairCode({ name: x.name, code: r.code }); }
-                    catch (e) { toast(e instanceof ApiError ? e.message : "Couldn't make a code.", "crit"); }
-                  }}>Pair</Button>}
-                  {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Revoke ${x.name}`} onClick={async () => {
-                    if (await confirmAsk({ title: `Revoke ${x.name}?`, body: "Its token stops working at once and its cameras stop being relayed. Remove or move those cameras afterwards.", cta: "Revoke", danger: true }))
-                      await send(`/vision/connectors/${x.id}`, { method: "DELETE" }, "Connector revoked");
                   }}>Revoke</Button>}
                 </li>
               ))}
@@ -196,16 +177,9 @@ export function Cameras() {
 
       {(modal === "add" || (modal && typeof modal === "object")) && <CameraDialog data={d} camera={typeof modal === "object" ? modal.edit : null} onClose={() => setModal(null)} onSaved={(r) => { live.accept(r); setModal(null); }} />}
       {modal === "worker" && <WorkerDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "worker" }); }} />}
-      {modal === "connector" && <ConnectorDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); if (r.token) setToken({ value: r.token, kind: "connector" }); }} />}
-      {token && <TokenDialog token={token.value} kind={token.kind} publishReady={d.media.publish_ready} onClose={() => setToken(null)} />}
+      {modal === "connector" && <ConnectorDialog onClose={() => setModal(null)} onMade={(r) => { live.accept(r); setModal(null); toast("Connector added. Download it below."); }} />}
+      {token && <TokenDialog token={token.value} onClose={() => setToken(null)} />}
       {watching && <LiveView camera={watching} picture={!(d.media.live && d.media.publish_ready)} onClose={() => setWatching(null)} />}
-      {pairCode && (
-        <Dialog open onClose={() => setPairCode(null)} title={`Pair ${pairCode.name}`} footer={<Button onClick={() => setPairCode(null)}>Done</Button>}>
-          <p className="text-sm text-ink-2">On the restaurant computer, run the connector once with this code. It works once, for 15 minutes.</p>
-          <p className="my-4 text-center font-mono text-3xl font-black tracking-widest" aria-label="Pairing code">{pairCode.code}</p>
-          <code className="block rounded-md bg-surface-2 px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]">python3 dcconnector.py --api {window.location.origin} --pair {pairCode.code}</code>
-        </Dialog>
-      )}
     </Page>
   );
 }
@@ -289,10 +263,11 @@ function ConnectorDialog({ onClose, onMade }: { onClose: () => void; onMade: (d:
   const submit = f.submit(async (v) => onMade(await api<CamerasData>("/vision/connectors", { body: { name: v.name.trim() } })), (v) => ({ name: v.name.trim() ? undefined : "Name the computer it will run on." }));
   return (
     <Dialog open onClose={onClose} title="Add a site connector"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="connector-form" disabled={f.busy}>Create token</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="connector-form" disabled={f.busy}>Add connector</Button></>}>
       <form id="connector-form" onSubmit={submit} noValidate className="grid gap-4">
         {f.formError && <Alert title={f.formError} />}
-        <Field label="Where will it run?" name="name" error={f.errors.name} hint="A computer at the restaurant on the same network as the cameras. For example: Billing counter PC.">
+        <p className="text-base text-ink-2">Next you download it and open it on that computer. It finds the cameras by itself.</p>
+        <Field label="Which computer will it run on?" name="name" error={f.errors.name} hint="One that stays on, on the same network as the cameras. For example: Billing counter PC.">
           {(p) => <Input {...p} data-autofocus maxLength={60} value={f.values.name} onChange={(e) => f.set("name", e.target.value)} />}
         </Field>
       </form>
@@ -300,18 +275,16 @@ function ConnectorDialog({ onClose, onMade }: { onClose: () => void; onMade: (d:
   );
 }
 
-function TokenDialog({ token, kind, publishReady, onClose }: { token: string; kind: "worker" | "connector"; publishReady: boolean; onClose: () => void }) {
+function TokenDialog({ token, onClose }: { token: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
-  const worker = kind === "worker";
   return (
-    <Dialog open onClose={onClose} title={worker ? "Worker token" : "Connector token"} wide footer={<Button onClick={onClose}>I've saved it</Button>}>
-      <Alert tone="warn" title="Copy this now. It won't be shown again.">{worker ? "Anyone with this token can report camera readings for your restaurant." : "Anyone with this token can receive your cameras' local addresses and relay them."} Keep it on that computer only. You can revoke it here at any time.</Alert>
+    <Dialog open onClose={onClose} title="Worker token" wide footer={<Button onClick={onClose}>I've saved it</Button>}>
+      <Alert tone="warn" title="Copy this now. It won't be shown again.">Anyone with this token can report camera readings for your restaurant. Keep it on that computer only. You can revoke it here at any time.</Alert>
       <div className="mt-4 flex items-center gap-2">
         <code className="min-w-0 flex-1 rounded-md bg-surface-2 px-3 py-2.5 font-mono text-sm [overflow-wrap:anywhere]" aria-label="Worker token">{token}</code>
         <Button variant="secondary" icon={copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />} onClick={() => { void navigator.clipboard?.writeText(token).then(() => setCopied(true)); }}>{copied ? "Copied" : "Copy"}</Button>
       </div>
-      {worker ? <p className="mt-4 text-sm text-ink-2">On the worker computer, set it as <code className="font-mono">DCV_TOKEN</code> and start the worker. Setup steps are in <code className="font-mono">services/vision/README.md</code>.</p>
-        : <p className="mt-4 text-sm text-ink-2">On the restaurant computer, set it as <code className="font-mono">DCC_TOKEN</code> and start the connector. Then add cameras here with the source "Through a site connector". Setup steps are in <code className="font-mono">services/connector/README.md</code>.{!publishReady && " Relaying from restaurants isn't open on this installation yet, so the connector will wait until it is."}</p>}
+      <p className="mt-4 text-sm text-ink-2">On the worker computer, start the DineCaptain vision worker with this token (it reads it from <code className="font-mono">DCV_TOKEN</code>). Most restaurants don't need a worker: a site connector sends the cameras to DineCaptain's cloud instead.</p>
     </Dialog>
   );
 }

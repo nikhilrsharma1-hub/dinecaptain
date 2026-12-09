@@ -790,9 +790,72 @@ class ConnectorCameraBeat(In):
     detail: str = Field(default="", max_length=200)
 
 
+class FoundDevice(BaseModel):
+    """One device the connector found on its own network. Extra fields from newer connectors are ignored."""
+
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    host: str = Field(max_length=15)
+    vendor: Literal["hikvision", "dahua", "generic"] = "generic"
+    model: str = Field(default="", max_length=100)
+    name: str = Field(default="", max_length=100)
+    http_port: int = Field(default=80, ge=1, le=65535)
+    onvif_path: str = Field(default="", max_length=100)
+    recorder: bool = False
+    activated: bool = True
+    found_by: str = Field(default="", max_length=20)
+    rtsp_open: bool = False
+
+    @field_validator("host")
+    @classmethod
+    def _private(cls, v: str) -> str:
+        import ipaddress
+
+        ip = ipaddress.ip_address(v)
+        if ip.version != 4 or not ip.is_private or ip.is_loopback or ip.is_link_local:
+            raise ValueError("a private address on the restaurant's network")
+        return str(ip)
+
+
+class Found(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    networks: list[str] = Field(default_factory=list, max_length=4)
+    devices: list[FoundDevice] = Field(default_factory=list, max_length=128)
+    checked_every_address: bool = False
+    at: float | None = None
+
+
+class JobResult(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: uuid.UUID
+    ok: bool = False
+    error: str = Field(default="", max_length=300)
+    result: dict | None = None
+
+
 class ConnectorBeatIn(In):
     version: str = Field(default="", max_length=40)
+    platform: str = Field(default="", max_length=60)
     cameras: list[ConnectorCameraBeat] = Field(default_factory=list, max_length=64)
+    found: Found | None = None
+    results: list[JobResult] = Field(default_factory=list, max_length=20)
+    scanning: bool = False
+
+
+class ReadDeviceIn(In):
+    host: str = Field(max_length=15)
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AddFoundCamera(In):
+    number: int = Field(ge=1, le=256)
+    name: str = Field(min_length=1, max_length=60)
+    section_id: uuid.UUID | None = None
+
+
+class AddFoundIn(In):
+    job_id: uuid.UUID
+    cameras: list[AddFoundCamera] = Field(min_length=1, max_length=32)
 
 
 # --- Reception: bookings and the waiting list ---------------------------------------------------------------------

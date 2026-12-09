@@ -16,3 +16,6 @@ __pycache__/
 infra/deploy/.env
 infra/deploy/.release*
 models/
+downloads/
+services/connector/dist/
+services/connector/build/work/

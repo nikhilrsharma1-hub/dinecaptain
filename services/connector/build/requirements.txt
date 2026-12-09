@@ -1,0 +1,4 @@
+# Bundled into the downloads. PyAV (BSD) carries FFmpeg built LGPL (no GPL encoders); PyInstaller's bootloader exception
+# allows shipping the result.
+av==19.0.2
+pyinstaller==6.22.3

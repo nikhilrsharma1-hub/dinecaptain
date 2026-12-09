@@ -1,243 +1,765 @@
-"""DineCaptain site connector: brings the restaurant's cameras to the cloud. Outbound HTTPS only. No AI.
+"""DineCaptain Connector: finds the restaurant's cameras and brings them to DineCaptain's cloud. Outbound HTTPS only. No AI.
 
-Runs on any small always-on computer at the restaurant (a mini PC, an old laptop, a Raspberry Pi) that can reach
-the cameras or recorder on the local network. It asks DineCaptain which cameras to read, then for each one either:
-- sends its latest picture (about one a second) to DineCaptain over ordinary HTTPS (the default: no open ports,
-  no VPN, works through any restaurant router), or
-- relays the compressed video unchanged to the cloud media server, when DineCaptain has that switched on.
-Nothing at the restaurant is opened to the internet, and camera passwords never leave this computer except inside
-the camera address it was given by DineCaptain (sealed at rest there).
+Download it from DineCaptain (Cameras, Site connectors, Add connector) and open it on any always-on computer at the
+restaurant that is on the cameras' network. It then:
+- installs itself for this user and starts with the computer (no administrator rights, no open ports, no VPN);
+- pairs with DineCaptain using the one-time code in its file name, or one typed into its status page;
+- searches its own network for cameras and recorders and tells DineCaptain what it found;
+- when the owner types a recorder's login in DineCaptain, reads its camera list (one attempt, so it never locks);
+- for each camera added, sends its newest picture about once a second over HTTPS, or relays the video unchanged when
+  DineCaptain's media server takes it.
+Its status page is at http://127.0.0.1:47123 on that computer only.
 
-First run, with the short code from DineCaptain (Cameras, Site connectors, Pair):
-    python3 dcconnector.py --api https://app.dinecaptain.com --pair ABCD-EFGH
-It saves its own token next to itself (dcconnector.token, readable only by you) and carries on from then on:
-    python3 dcconnector.py --api https://app.dinecaptain.com
-
-Needs Python 3.10+ and ffmpeg. Standard library only.
+For a computer without a screen (Linux server):  dinecaptain-connector --headless --pair ABCD-EFGH
+Running from source needs Python 3.10+ and PyAV (pip install av).
 """
 
 import argparse
+import html
 import json
 import logging
+import logging.handlers
 import os
+import platform
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+import webbrowser
+from fractions import Fraction
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlsplit, urlunsplit
 
-VERSION = "0.2.1"
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dcconnector.token")
+import dcdiscovery
+
+VERSION = "0.3.0"
+NAME = "DineCaptain Connector"
+PORT = 47123
+DEFAULT_APIS = ("https://app.dinecaptain.com", "https://staging.dinecaptain.com")
 PICTURE_FPS = 1
+RESCAN_SECONDS = 6 * 3600
+CODE_IN_NAME = re.compile(r"DineCaptain[-_ ]Connector[-_ ]([A-HJ-NP-Z2-9]{4})-?([A-HJ-NP-Z2-9]{4})", re.I)
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+FROZEN = bool(getattr(sys, "frozen", False))
+SYSTEM = platform.system()  # Windows, Darwin, Linux
 log = logging.getLogger("dcconnector")
 
 
-def call(api: str, token: str, method: str, path: str, body: dict | None = None) -> dict:
+# --- Where it lives -------------------------------------------------------------------------------------------------
+
+
+def app_dir() -> str:
+    if os.environ.get("DCC_HOME"):
+        return os.environ["DCC_HOME"]
+    if SYSTEM == "Windows":
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"), "DineCaptain", "Connector")
+    if SYSTEM == "Darwin":
+        return os.path.expanduser("~/Library/Application Support/DineCaptain Connector")
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "dinecaptain-connector")
+
+
+def state_path() -> str:
+    return os.path.join(app_dir(), "connector.json")
+
+
+def load_state() -> dict:
+    try:
+        with open(state_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+_state_lock = threading.Lock()
+
+
+def save_state(**changes) -> dict:
+    """Merge changes into the state file (readable only by this user: it holds the connector's token)."""
+    with _state_lock:
+        st = load_state() | changes
+        st = {k: v for k, v in st.items() if v is not None}
+        os.makedirs(app_dir(), exist_ok=True)
+        tmp = state_path() + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(st, f)
+        os.replace(tmp, state_path())
+        return st
+
+
+def clean_code(code: str) -> str:
+    return "".join(ch for ch in (code or "").upper() if ch in PAIR_ALPHABET)
+
+
+def code_from_name(path: str) -> str:
+    """The pairing code DineCaptain put in the download's file name, e.g. DineCaptain-Connector-ABCD-EFGH.exe."""
+    m = CODE_IN_NAME.search(os.path.basename(path))
+    return (m.group(1) + m.group(2)).upper() if m else ""
+
+
+# --- Talking to DineCaptain -------------------------------------------------------------------------------------------
+
+
+class Revoked(Exception):
+    pass
+
+
+def call(api: str, token: str, method: str, path: str, body: dict | None = None, timeout: float = 15) -> dict:
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"content-type": "application/json", "accept": "application/json"} | ({"authorization": f"Bearer {token}"} if token else {})
+    headers = {"content-type": "application/json", "accept": "application/json", "user-agent": f"DineCaptainConnector/{VERSION}"}
+    if token:
+        headers["authorization"] = f"Bearer {token}"
     req = urllib.request.Request(api.rstrip("/") + "/api/v1" + path, data=data, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - the address is the operator's own DineCaptain
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the operator's own DineCaptain, HTTPS
         return json.loads(r.read() or b"{}")
+
+
+def post_jpeg(api: str, token: str, camera_id: str, jpeg: bytes) -> None:
+    req = urllib.request.Request(api.rstrip("/") + f"/api/v1/connector/frames/{camera_id}", data=jpeg, method="POST",
+                                 headers={"authorization": f"Bearer {token}", "content-type": "image/jpeg",
+                                          "user-agent": f"DineCaptainConnector/{VERSION}"})  # fmt: skip
+    with urllib.request.urlopen(req, timeout=10):  # noqa: S310
+        pass
+
+
+def pair(code: str, apis: list[str]) -> tuple[str, dict]:
+    """Exchange the one-time code for this connector's own token. Tries each DineCaptain address until one knows it."""
+    code = clean_code(code)
+    if len(code) != 8:
+        raise ValueError("The code has 8 letters and numbers, like ABCD-EFGH.")
+    last = "That code didn't work."
+    for api in apis:
+        try:
+            r = call(api, "", "POST", "/connector/pair", {"code": code})
+            return api, r
+        except urllib.error.HTTPError as e:
+            last = ("That code is wrong or has expired. Make a new one in DineCaptain: Cameras, Site connectors, Pair."
+                    if e.code == 404 else "Too many tries. Wait a few minutes." if e.code == 429 else f"DineCaptain answered {e.code}.")  # fmt: skip
+        except (urllib.error.URLError, OSError):
+            last = "Can't reach DineCaptain. Check this computer's internet connection."
+    raise ValueError(last)
+
+
+# --- Cameras ----------------------------------------------------------------------------------------------------------
 
 
 def with_credentials(url: str, user: str, password: str) -> str:
     u = urlsplit(url)
-    host = u.hostname or ""
-    netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{host}" + (f":{u.port}" if u.port else "")
+    netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{u.hostname or ''}" + (f":{u.port}" if u.port else "")
     return urlunsplit((u.scheme, netloc, u.path, u.query, ""))
 
 
-def post_jpeg(api: str, token: str, path: str, jpeg: bytes) -> None:
-    req = urllib.request.Request(api.rstrip("/") + "/api/v1" + path, data=jpeg, method="POST",
-                                 headers={"authorization": f"Bearer {token}", "content-type": "image/jpeg"})  # fmt: skip
-    with urllib.request.urlopen(req, timeout=10):  # noqa: S310 - the operator's own DineCaptain
-        pass
+def _short(err: Exception, *secrets: str) -> str:
+    text = (str(err).strip().splitlines() or [type(err).__name__])[-1][:150] or type(err).__name__
+    for s in secrets:
+        if s:
+            text = text.replace(s, "<camera>")
+    return re.sub(r"rtsps?://\S+", "<camera>", text)
 
 
-def split_jpegs(buffer: bytearray) -> list[bytes]:
-    """Whole JPEG pictures from an MJPEG byte stream (start FFD8 ... end FFD9); the rest stays in the buffer."""
-    out = []
-    while True:
-        start = buffer.find(b"\xff\xd8")
-        if start < 0:
-            buffer.clear()
-            return out
-        end = buffer.find(b"\xff\xd9", start + 2)
-        if end < 0:
-            del buffer[:start]
-            return out
-        out.append(bytes(buffer[start : end + 2]))
-        del buffer[: end + 2]
+class Camera:
+    """One camera: reads its local stream with PyAV and either sends pictures or relays the video, restarting with backoff."""
 
-
-class Pictures:
-    """One camera in picture mode: ffmpeg turns the stream into ~1 JPEG a second; each is sent to DineCaptain over HTTPS."""
-
-    def __init__(self, cam: dict, api: str, token: str):
-        self.id, self.name, self.cam, self.api, self.token = cam["id"], cam["name"], cam, api, token
-        self.proc: subprocess.Popen | None = None
-        self.status, self.detail, self.wait, self.started, self.sent = "connecting", "", 2.0, 0.0, 0
+    def __init__(self, cam: dict, link: "Link"):
+        self.id, self.name, self.cam, self.link = cam["id"], cam["name"], cam, link
+        self.status, self.detail, self.sent = "connecting", "", 0
+        self.wait, self.started = 2.0, 0.0
+        self.restart = threading.Event()
         self.stop = threading.Event()
-        self.thread = threading.Thread(target=self.run, name=f"pictures-{self.name}", daemon=True)
+        self.thread = threading.Thread(target=self.run, name=f"camera-{self.name}", daemon=True)
         self.thread.start()
 
+    @property
+    def relay(self) -> bool:
+        return bool(self.cam.get("publish_url"))
+
     def update(self, cam: dict) -> None:
-        changed = cam.get("fps", PICTURE_FPS) != self.cam.get("fps", PICTURE_FPS) or cam["local_url"] != self.cam["local_url"]
+        old = self.cam
         self.cam = cam
-        if changed and self.proc and self.proc.poll() is None:
-            self.proc.terminate()  # restart with the new rate or address
+        if (cam["local_url"], cam.get("fps"), bool(cam.get("publish_url"))) != (old["local_url"], old.get("fps"), bool(old.get("publish_url"))):
+            self.restart.set()
             self.wait = 0.5
 
     def run(self) -> None:
+        import av  # bundled in the download
+
         while not self.stop.is_set():
-            cam = self.cam
-            fps = min(max(int(cam.get("fps", PICTURE_FPS)), 1), 5)
-            cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", cam["local_url"],
-                   "-vf", f"fps={fps},scale='min(1280,iw)':-2", "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]  # fmt: skip
-            self.started, err = time.time(), ""
+            self.restart.clear()
+            cam, self.started = self.cam, time.time()
             try:
-                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # noqa: S603 - fixed program
-                buf = bytearray()
-                while not self.stop.is_set():
-                    chunk = self.proc.stdout.read(65536) if self.proc.stdout else b""
-                    if not chunk:
-                        break
-                    buf.extend(chunk)
-                    pics = split_jpegs(buf)
-                    if pics:
-                        try:
-                            post_jpeg(self.api, self.token, f"/connector/frames/{self.id}", pics[-1])  # only the newest matters
-                            self.sent += 1
-                            self.status, self.detail = "relaying", ""
-                        except (urllib.error.URLError, OSError) as e:
-                            self.status, self.detail = "failed", f"Can't send pictures to DineCaptain ({type(e).__name__})"
-                err = (self.proc.stderr.read() or b"").decode(errors="replace") if self.proc.stderr else ""
-            except OSError as e:
-                err = str(e)
+                self.status, self.detail = "connecting", ""
+                with av.open(cam["local_url"], options={"rtsp_transport": "tcp"}, timeout=(15.0, 15.0)) as inp:
+                    if cam.get("publish_url"):
+                        self._relay(av, inp, cam)
+                    else:
+                        self._pictures(av, inp, cam)
+                if self.stop.is_set():
+                    break
+                err = "The camera stopped sending video" if not self.restart.is_set() else ""
+            except Exception as e:  # noqa: BLE001 - any camera or network failure: report it and try again
+                err = _short(e, cam["local_url"])
             if self.stop.is_set():
                 break
-            self.status = "failed"
-            self.detail = ((err.strip().splitlines() or ["The camera stopped sending pictures"])[-1][:150]).replace(cam["local_url"], "<camera>")
-            log.warning("camera %s: pictures stopped (%s); retrying in %.0fs", self.name, self.detail, self.wait)
-            self.wait = 2.0 if time.time() - self.started > 60 else min(self.wait * 2, 60.0)
-            self.stop.wait(self.wait)
-
-    def close(self) -> None:
-        self.stop.set()
-        if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
-
-
-class Relay:
-    """One camera: an ffmpeg copying the stream from the local address to the cloud, restarted with backoff."""
-
-    def __init__(self, cam: dict):
-        self.id, self.name = cam["id"], cam["name"]
-        self.cam = cam
-        self.proc: subprocess.Popen | None = None
-        self.status, self.detail, self.wait, self.started = "connecting", "", 2.0, 0.0
-        self.stop = threading.Event()
-        self.thread = threading.Thread(target=self.run, name=f"relay-{self.name}", daemon=True)
-        self.thread.start()
-
-    def update(self, cam: dict) -> None:
-        self.cam = cam  # a fresh publish token is used on the next (re)connect
-
-    def run(self) -> None:
-        while not self.stop.is_set():
-            cam = self.cam
-            if not cam.get("publish_url"):
-                self.status, self.detail = "failed", "The cloud isn't accepting relayed cameras yet"
-                self.stop.wait(60)
+            if self.restart.is_set():
                 continue
-            target = with_credentials(cam["publish_url"], cam["publish_user"], cam["publish_token"])
-            cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", cam["local_url"],
-                   "-map", "0:v:0", "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", target]  # fmt: skip
-            self.started = time.time()
-            self.status, self.detail = "relaying", ""
-            try:
-                self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)  # noqa: S603 - fixed program, arguments from DineCaptain
-                _, err = self.proc.communicate()
-            except OSError as e:
-                err = str(e)
-            if self.stop.is_set():
-                break
-            # Never log the addresses: they can carry the camera's password.
-            self.status, self.detail = "failed", (err or "The stream ended").strip().splitlines()[-1][:150] if err else "The stream ended"
-            self.detail = self.detail.replace(cam["local_url"], "<camera>").replace(target, "<cloud>")
-            log.warning("camera %s: relay stopped (%s); retrying in %.0fs", self.name, self.detail, self.wait)
+            self.status, self.detail = "failed", err
+            log.warning("camera %s: %s; trying again in %.0fs", self.name, err, self.wait)
             self.wait = 2.0 if time.time() - self.started > 60 else min(self.wait * 2, 60.0)
             self.stop.wait(self.wait)
 
+    def _pictures(self, av, inp, cam: dict) -> None:
+        stream = inp.streams.video[0]
+        stream.thread_type = "AUTO"
+        fps = min(max(int(cam.get("fps", PICTURE_FPS)), 1), 5)
+        gap, last, enc = 1.0 / fps, 0.0, None
+        for frame in inp.decode(stream):
+            if self.stop.is_set() or self.restart.is_set():
+                return
+            now = time.monotonic()
+            if now - last < gap:
+                continue
+            last = now
+            w = min(1280, frame.width) // 2 * 2
+            h = max(2, int(frame.height * w / max(frame.width, 1)) // 2 * 2)
+            if enc is None or (enc.width, enc.height) != (w, h):
+                enc = av.CodecContext.create("mjpeg", "w")
+                enc.width, enc.height, enc.pix_fmt, enc.time_base = w, h, "yuvj420p", Fraction(1, 25)
+                enc.options = {"qmin": "3", "qmax": "9"}
+                enc.open()
+            jpeg = b"".join(bytes(p) for p in enc.encode(frame.reformat(width=w, height=h, format="yuvj420p")))
+            try:
+                post_jpeg(self.link.api, self.link.token, self.id, jpeg)
+                self.sent += 1
+                self.status, self.detail = "relaying", ""
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    raise Revoked() from e
+                self.status, self.detail = "failed", f"DineCaptain refused the picture ({e.code})"
+            except (urllib.error.URLError, OSError) as e:
+                self.status, self.detail = "failed", f"Can't send pictures to DineCaptain ({type(e).__name__})"
+
+    def _relay(self, av, inp, cam: dict) -> None:
+        target = with_credentials(cam["publish_url"], cam["publish_user"], cam["publish_token"])
+        src = inp.streams.video[0]
+        try:
+            with av.open(target, mode="w", format="rtsp", options={"rtsp_transport": "tcp"}, timeout=(15.0, 15.0)) as out:
+                dst = out.add_stream_from_template(src)
+                self.status, self.detail = "relaying", ""
+                for packet in inp.demux(src):
+                    if self.stop.is_set() or self.restart.is_set():
+                        return
+                    if packet.dts is None:
+                        continue
+                    packet.stream = dst
+                    out.mux(packet)
+                    self.sent += 1
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(_short(e, target, cam["local_url"])) from None
+
     def close(self) -> None:
         self.stop.set()
-        if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
+
+
+# --- The link to DineCaptain --------------------------------------------------------------------------------------------
+
+
+class Link:
+    """Pairs, checks in, searches the network, runs the owner's read requests and keeps the cameras running."""
+
+    def __init__(self, apis: list[str], headless: bool):
+        st = load_state()
+        self.apis, self.headless = apis, headless
+        self.api, self.token = st.get("api", ""), st.get("token", "")
+        self.restaurant, self.connector = st.get("restaurant", ""), st.get("connector", "")
+        self.cameras: dict[str, Camera] = {}
+        self.found: dict = st.get("found") or {}
+        self.found_sent = False
+        self.scan_due = True
+        self.scanning = False
+        self.results: list[dict] = []
+        self.status, self.problem = ("connecting", "") if self.token else ("unpaired", "")
+        self.last_contact = 0.0
+        self.publish_ready = False
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+
+    # pairing
+    def pair(self, code: str) -> None:
+        api, r = pair(code, [self.api] if self.api and not self.token else self.apis)
+        self.api, self.token = api, r["token"]
+        self.restaurant, self.connector = r.get("restaurant", ""), r.get("connector", "")
+        save_state(api=api, token=self.token, restaurant=self.restaurant, connector=self.connector, pending_code=None)
+        self.status, self.problem, self.found_sent, self.scan_due = "connecting", "", False, True
+        log.info("paired with %s", api)
+        self.wake.set()
+
+    def unpair(self, why: str = "") -> None:
+        for c in self.cameras.values():
+            c.close()
+        self.cameras.clear()
+        self.token = ""
+        save_state(token=None, restaurant=None, connector=None)
+        self.status, self.problem = "unpaired", why
+
+    # network search
+    def scan(self, deep: bool = False) -> None:
+        if self.scanning:
+            return
+        self.scanning = True
+        try:
+            r = dcdiscovery.search(deep=deep)
+            self.found = {"networks": r["networks"], "devices": r["devices"], "checked_every_address": r["checked_every_address"], "at": time.time()}
+            save_state(found=self.found)
+            self.found_sent = False
+            log.info("network search: %d devices on %s", len(r["devices"]), ", ".join(r["networks"]) or "no network")
+        finally:
+            self.scanning = False
+            self.wake.set()
+
+    def read(self, job: dict) -> None:
+        """Read one found device's cameras with the login the owner typed in DineCaptain. One attempt."""
+        out = {"id": job["id"], "ok": False}
+        device = next((d for d in self.found.get("devices", []) if d["host"] == job.get("host")), None)
+        try:
+            if device is None or not dcdiscovery.on_own_network(device["host"]):
+                out["error"] = "This connector hasn't found that device on its own network. Search again."
+            else:
+                login = job.get("login") or {}
+                r = dcdiscovery.read_cameras(device, login.get("username", ""), login.get("password", ""))
+                out |= {"ok": True, "result": r}
+        except dcdiscovery.Rejected:
+            out["error"] = "The device refused that username or password. It wasn't tried again, so it won't lock."
+        except dcdiscovery.Locked:
+            out["error"] = "The device has locked this account for now. Wait for it to unlock (often 30 minutes), then try again."
+        except dcdiscovery.Unreadable:
+            out["error"] = "The device answered, but not with a camera list the connector can read."
+        except OSError as e:
+            out["error"] = f"Couldn't reach the device ({type(e).__name__})."
+        with self.lock:
+            self.results.append(out)
+        self.wake.set()
+
+    # the loop
+    def run(self) -> None:
+        last_scan = 0.0
+        while True:
+            pending = load_state().get("pending_code")
+            if pending and not self.token:
+                try:
+                    self.pair(pending)
+                except ValueError as e:
+                    self.problem = str(e)
+                    save_state(pending_code=None)
+            if not self.token:
+                self.wake.wait(2)
+                self.wake.clear()
+                continue
+            if self.scan_due or time.time() - last_scan > RESCAN_SECONDS:
+                self.scan_due, last_scan = False, time.time()
+                threading.Thread(target=self.scan, daemon=True).start()
+            wait = 30
+            try:
+                cfg = call(self.api, self.token, "GET", "/connector/config")
+                self.restaurant = cfg.get("restaurant", self.restaurant)
+                self.connector = cfg.get("connector", self.connector)
+                self.publish_ready = bool(cfg.get("publish_ready"))
+                for job in cfg.get("jobs", []):
+                    if job.get("type") == "scan":
+                        last_scan = time.time()
+                        threading.Thread(target=self.scan, kwargs={"deep": True}, daemon=True).start()
+                    elif job.get("type") == "read":
+                        threading.Thread(target=self.read, args=(job,), daemon=True).start()
+                self.sync(cfg.get("cameras", []))
+                with self.lock:
+                    results, self.results = self.results, []
+                beat = {"version": VERSION, "platform": f"{SYSTEM} {platform.machine()}"[:60], "results": results,
+                        "cameras": [{"id": c.id, "status": c.status, "detail": c.detail[:150]} for c in self.cameras.values()],
+                        "scanning": self.scanning}  # fmt: skip
+                if not self.found_sent and self.found:
+                    beat["found"] = self.found
+                try:
+                    call(self.api, self.token, "POST", "/connector/heartbeat", beat)
+                except Exception:
+                    with self.lock:
+                        self.results = results + self.results  # keep them for the next check-in
+                    raise
+                self.found_sent = self.found_sent or "found" in beat
+                self.status, self.problem, self.last_contact = "connected", "", time.time()
+                wait = min(max(int(cfg.get("poll_seconds", 30)), 3), 300)
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    log.warning("DineCaptain refused this connector's token (removed?)")
+                    self.unpair("This connector was removed in DineCaptain. To use it again, pair it with a new code.")
+                    continue
+                self.status, self.problem = "trouble", f"DineCaptain answered {e.code}; trying again shortly."
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                self.status, self.problem = "trouble", f"Can't reach DineCaptain ({type(e).__name__}); trying again shortly."
+            if any(isinstance(c, Camera) and c.status == "failed" and c.detail.startswith("DineCaptain refused") for c in self.cameras.values()):
+                wait = min(wait, 10)
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def sync(self, wanted_list: list[dict]) -> None:
+        wanted = {c["id"]: c for c in wanted_list}
+        for cid in list(self.cameras):
+            if cid not in wanted:
+                self.cameras.pop(cid).close()
+        for cid, c in wanted.items():
+            if cid in self.cameras:
+                self.cameras[cid].update(c)
+            else:
+                self.cameras[cid] = Camera(c, self)
+
+    def snapshot(self) -> dict:
+        return {
+            "version": VERSION, "status": self.status, "problem": self.problem, "paired": bool(self.token),
+            "restaurant": self.restaurant, "connector": self.connector, "api": self.api,
+            "last_contact": self.last_contact, "scanning": self.scanning, "found": self.found,
+            "cameras": [{"name": c.name, "status": c.status, "detail": c.detail, "sent": c.sent, "mode": "video" if c.relay else "pictures"}
+                        for c in self.cameras.values()],
+        }  # fmt: skip
+
+
+# --- The status page (this computer only) --------------------------------------------------------------------------------
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DineCaptain Connector</title><style>
+:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--ink:#14162b;--ink2:#5b5f78;--line:#e3e5ef;--brand:#1f2a7a;--ok:#0f7a3d;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1020;--card:#191b30;--ink:#f1f2fa;--ink2:#a6a9c2;--line:#2b2e4a;--brand:#8e9bff}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:760px;margin:0 auto;padding:32px 20px}h1{font-size:24px;margin:0 0 4px}.sub{color:var(--ink2);margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px}
+h2{font-size:17px;margin:0 0 12px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;background:var(--ink2)}
+.ok .dot{background:var(--ok)}.bad .dot{background:var(--bad)}ul{list-style:none;margin:0;padding:0}
+li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}li:first-child{border-top:0}
+.muted{color:var(--ink2);font-size:14px}input{font:inherit;font-size:22px;letter-spacing:.2em;text-transform:uppercase;padding:10px 12px;
+border:1px solid var(--line);border-radius:10px;width:12ch;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:10px;border:0;background:var(--brand);color:#fff;cursor:pointer}
+button.secondary{background:transparent;color:var(--brand);border:1px solid var(--line)}.err{color:var(--bad);margin-top:8px}
+form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}</style></head><body><main>
+<h1>DineCaptain Connector</h1><p class="sub">Brings this restaurant's cameras to DineCaptain. Keep this computer on and connected.</p>
+<div id="app"><div class="card">Loading…</div></div></main><script>
+const e=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const post=(p,b)=>fetch(p,{method:"POST",headers:{"content-type":"application/json","x-dc":"1"},body:JSON.stringify(b||{})}).then(r=>r.json());
+let typing=false,err="";
+function ago(t){if(!t)return"never";const s=Math.round(Date.now()/1000-t);return s<60?"just now":s<3600?Math.round(s/60)+" min ago":Math.round(s/3600)+" h ago"}
+async function draw(){if(typing)return;let s;try{s=await (await fetch("/status")).json()}catch{document.getElementById("app").innerHTML='<div class="card bad"><span class="dot"></span>The connector isn\\'t running. Open DineCaptain Connector again.</div>';return}
+let h="";
+if(!s.paired){h+=`<div class="card"><h2>Pair with DineCaptain</h2><p class="muted">In DineCaptain open <b>Cameras → Site connectors</b> and press <b>Pair</b> on this connector. Type the code it shows.</p>
+<form id="pf"><input id="code" autocomplete="off" maxlength="9" placeholder="ABCD-EFGH" aria-label="Pairing code"><button>Pair</button></form>${s.problem||err?`<p class="err">${e(err||s.problem)}</p>`:""}</div>`}
+else{const good=s.status==="connected";h+=`<div class="card ${good?"ok":"bad"}"><h2><span class="dot"></span>${good?"Connected":"Not connected right now"}</h2>
+<p>${s.restaurant?`<b>${e(s.restaurant)}</b> · `:""}${e(s.connector||"")}</p><p class="muted">${good?"Last checked in "+ago(s.last_contact):e(s.problem)} · ${e(s.api.replace("https://",""))} · version ${e(s.version)}</p></div>`;
+h+=`<div class="card"><h2>Cameras sent to DineCaptain</h2>${s.cameras.length?"<ul>"+s.cameras.map(c=>`<li><span>${e(c.name)}<br><span class="muted">${c.mode==="video"?"Live video":"About one picture a second"}</span></span><span class="muted">${c.status==="relaying"?"Sending":c.status==="connecting"?"Connecting…":e(c.detail||"Trouble")}</span></li>`).join("")+"</ul>":'<p class="muted">None yet. In DineCaptain, open Cameras, pick a recorder or camera this connector found, and add its cameras.</p>'}</div>`}
+const f=s.found||{},d=f.devices||[];h+=`<div class="card"><h2>Found on this network</h2><p class="muted">${s.scanning?"Searching…":f.at?`${d.length} device${d.length===1?"":"s"} on ${e((f.networks||[]).join(", "))}, searched ${ago(f.at)}`:"Not searched yet."}</p>
+${d.length?"<ul>"+d.map(x=>`<li><span>${e(x.model||x.name||"Camera")}<br><span class="muted">${e(x.vendor==="generic"?"Camera":x.vendor[0].toUpperCase()+x.vendor.slice(1))}${x.recorder?" recorder":" camera"}</span></span><span class="muted">${e(x.host)}</span></li>`).join("")+"</ul>":""}
+<p style="margin-top:12px"><button class="secondary" id="scan" ${s.scanning?"disabled":""}>Search again</button></p></div>`;
+document.getElementById("app").innerHTML=h;
+const pf=document.getElementById("pf");if(pf){const c=document.getElementById("code");c.onfocus=()=>typing=true;c.onblur=()=>typing=false;
+pf.onsubmit=async ev=>{ev.preventDefault();typing=false;err="";const r=await post("/pair",{code:c.value});if(!r.ok)err=r.error;draw()}}
+const sc=document.getElementById("scan");if(sc)sc.onclick=async()=>{await post("/search");draw()}}
+draw();setInterval(draw,3000);</script></body></html>"""
+
+
+def serve(link: Link, sock: socket.socket) -> ThreadingHTTPServer:
+    allowed = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code: int, body: bytes, kind: str) -> None:
+            self.send_response(code)
+            self.send_header("content-type", kind)
+            self.send_header("content-length", str(len(body)))
+            self.send_header("cache-control", "no-store")
+            self.send_header("x-frame-options", "DENY")
+            self.send_header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, data: dict, code: int = 200) -> None:
+            self._send(code, json.dumps(data, default=str).encode(), "application/json")
+
+        def _trusted(self) -> bool:
+            # Only this computer's own browser: the Host must be ours (no DNS rebinding) and a POST must carry our header
+            # (a web page elsewhere can't add it without a CORS preflight, which is never answered).
+            if self.headers.get("host") not in allowed:
+                return False
+            origin = self.headers.get("origin")
+            return origin is None or origin in {f"http://{a}" for a in allowed}
+
+        def do_GET(self):
+            if not self._trusted():
+                return self._send(403, b"Forbidden", "text/plain")
+            if self.path == "/":
+                return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+            if self.path == "/status":
+                return self._json(link.snapshot())
+            self._send(404, b"Not found", "text/plain")
+
+        def do_POST(self):
+            if not self._trusted() or self.headers.get("x-dc") != "1":
+                return self._send(403, b"Forbidden", "text/plain")
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("content-length") or 0), 4096)) or b"{}")
+            except ValueError:
+                body = {}
+            if self.path == "/pair":
+                try:
+                    link.pair(str(body.get("code", "")))
+                    return self._json({"ok": True})
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)})
+            if self.path == "/search":
+                threading.Thread(target=link.scan, kwargs={"deep": True}, daemon=True).start()
+                time.sleep(0.2)
+                return self._json({"ok": True})
+            self._send(404, b"Not found", "text/plain")
+
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler, bind_and_activate=False)
+    server.socket.close()
+    server.socket = sock
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def claim_port() -> socket.socket | None:
+    """One connector per computer: whoever holds the status page's port is the running one."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if SYSTEM == "Windows":
+        s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+    try:
+        s.bind(("127.0.0.1", PORT))
+        s.listen(16)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+def wait_for_page(seconds: float = 20) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            with socket.create_connection(("127.0.0.1", PORT), timeout=1):
+                return True
+        except OSError:
+            time.sleep(0.3)
+    return False
+
+
+# --- Installing itself (download builds only) ------------------------------------------------------------------------------
+
+
+def bundle_path() -> str:
+    """The thing to copy: the .app on a Mac, the program file elsewhere."""
+    exe = os.path.abspath(sys.executable)
+    if SYSTEM == "Darwin":
+        m = re.match(r"(.+?\.app)/Contents/MacOS/", exe)
+        if m:
+            return m.group(1)
+    return exe
+
+
+def installed_path() -> str:
+    if SYSTEM == "Windows":
+        return os.path.join(app_dir(), "DineCaptainConnector.exe")
+    if SYSTEM == "Darwin":
+        return os.path.join(app_dir(), f"{NAME}.app")
+    return os.path.join(app_dir(), "dinecaptain-connector")
+
+
+def installed_exe() -> str:
+    p = installed_path()
+    return os.path.join(p, "Contents", "MacOS", "DineCaptainConnector") if SYSTEM == "Darwin" else p
+
+
+def install() -> str:
+    """Copy this program into the user's own folder and have it start with the computer. No administrator rights."""
+    src, dst = bundle_path(), installed_path()
+    os.makedirs(app_dir(), exist_ok=True)
+    if os.path.abspath(src) != os.path.abspath(dst):
+        if SYSTEM == "Darwin":
+            if os.path.exists(dst):
+                shutil.rmtree(dst)
+            # The person has already chosen to open this app; the copy is the same app, kept in their own folder.
+            subprocess.run(["/usr/bin/ditto", "--noqtn", src, dst], check=True)  # noqa: S603
+        else:
+            tmp = dst + ".new"
+            shutil.copy2(src, tmp)
+            try:
+                os.replace(tmp, dst)
+            except PermissionError:  # the old copy is running (Windows): stop it first
+                stop_running()
+                time.sleep(1)
+                os.replace(tmp, dst)
+            os.chmod(dst, 0o755)
+    exe = installed_exe()
+    if SYSTEM == "Windows":
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, f'"{exe}" --background')
+        menu = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs")
+        if os.path.isdir(menu):
+            with open(os.path.join(menu, f"{NAME}.url"), "w") as f:
+                f.write(f"[InternetShortcut]\nURL=http://127.0.0.1:{PORT}/\nIconFile={exe}\nIconIndex=0\n")
+    elif SYSTEM == "Darwin":
+        agent = os.path.expanduser("~/Library/LaunchAgents/com.dinecaptain.connector.plist")
+        os.makedirs(os.path.dirname(agent), exist_ok=True)
+        with open(agent, "w") as f:
+            f.write(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>com.dinecaptain.connector</string>
+<key>ProgramArguments</key><array><string>{html.escape(exe)}</string><string>--background</string></array>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ProcessType</key><string>Background</string></dict></plist>
+""")
+        uid = str(os.getuid())
+        subprocess.run(["/bin/launchctl", "bootout", f"gui/{uid}/com.dinecaptain.connector"], capture_output=True)  # noqa: S603
+        subprocess.run(["/bin/launchctl", "bootstrap", f"gui/{uid}", agent], capture_output=True)  # noqa: S603
+    else:
+        unit_dir = os.path.expanduser("~/.config/systemd/user")
+        if shutil.which("systemctl") and subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode == 0:  # noqa: S607
+            os.makedirs(unit_dir, exist_ok=True)
+            with open(os.path.join(unit_dir, "dinecaptain-connector.service"), "w") as f:
+                f.write(f"[Unit]\nDescription={NAME}\nAfter=network-online.target\n\n[Service]\nExecStart={exe} --background\n"
+                        "Restart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")  # fmt: skip
+            subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)  # noqa: S607
+            subprocess.run(["systemctl", "--user", "enable", "dinecaptain-connector.service"], capture_output=True)  # noqa: S607
+            subprocess.run(["systemctl", "--user", "restart", "dinecaptain-connector.service"], capture_output=True)  # noqa: S607
+        else:
+            auto = os.path.expanduser("~/.config/autostart")
+            os.makedirs(auto, exist_ok=True)
+            with open(os.path.join(auto, "dinecaptain-connector.desktop"), "w") as f:
+                f.write(f"[Desktop Entry]\nType=Application\nName={NAME}\nExec={exe} --background\nX-GNOME-Autostart-enabled=true\n")
+    return exe
+
+
+def start_installed(exe: str) -> None:
+    if wait_for_page(0.5):
+        return  # launchd or systemd already started it
+    kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if SYSTEM == "Windows":
+        kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen([exe, "--background"], **kwargs)  # noqa: S603
+
+
+def stop_running() -> None:
+    if SYSTEM == "Windows":
+        subprocess.run(["taskkill", "/F", "/IM", "DineCaptainConnector.exe"], capture_output=True)  # noqa: S607
+
+
+def uninstall() -> None:
+    if SYSTEM == "Windows":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+                winreg.DeleteValue(k, NAME)
+        except OSError:
+            pass
+        try:
+            os.remove(os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", f"{NAME}.url"))
+        except OSError:
+            pass
+    elif SYSTEM == "Darwin":
+        subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/com.dinecaptain.connector"], capture_output=True)  # noqa: S603
+        try:
+            os.remove(os.path.expanduser("~/Library/LaunchAgents/com.dinecaptain.connector.plist"))
+        except OSError:
+            pass
+    else:
+        subprocess.run(["systemctl", "--user", "disable", "--now", "dinecaptain-connector.service"], capture_output=True)  # noqa: S607
+        for p in ("~/.config/systemd/user/dinecaptain-connector.service", "~/.config/autostart/dinecaptain-connector.desktop"):
+            try:
+                os.remove(os.path.expanduser(p))
+            except OSError:
+                pass
+    print(f"{NAME} will no longer start with this computer. Its folder is {app_dir()}; delete it to remove everything.")
+
+
+# --- Start ---------------------------------------------------------------------------------------------------------------
+
+
+def setup_logging(console: bool) -> None:
+    os.makedirs(app_dir(), exist_ok=True)
+    handlers: list[logging.Handler] = [logging.handlers.RotatingFileHandler(os.path.join(app_dir(), "connector.log"), maxBytes=1_000_000, backupCount=3)]
+    if console and sys.stderr:
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="DineCaptain site connector (relays cameras to the cloud; no AI)")
-    ap.add_argument("--api", default=os.environ.get("DCC_API_URL", ""), help="your DineCaptain address, e.g. https://app.dinecaptain.com")
-    ap.add_argument("--pair", default="", help="the short code from DineCaptain (first run only)")
+    ap = argparse.ArgumentParser(description=f"{NAME} {VERSION}: finds the restaurant's cameras and brings them to DineCaptain (no AI)")
+    ap.add_argument("--api", default=os.environ.get("DCC_API_URL", ""), help="your DineCaptain address (normally found by itself)")
+    ap.add_argument("--pair", default="", help="the one-time code from DineCaptain (only when it isn't in the file name)")
+    ap.add_argument("--headless", action="store_true", help="no browser: for a computer without a screen; logs to the console")
+    ap.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--no-install", action="store_true", help="run from here without installing or starting with the computer")
+    ap.add_argument("--search", action="store_true", help="only list the cameras and recorders found on this network, then stop")
+    ap.add_argument("--uninstall", action="store_true", help="stop starting with this computer")
+    ap.add_argument("--version", action="version", version=VERSION)
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    if not args.api:
-        print("Give your DineCaptain address with --api.", file=sys.stderr)
-        return 2
-    token = os.environ.get("DCC_TOKEN", "")  # from the environment, so it never shows in a process list
-    if args.pair:
+
+    if args.search:
+        print(json.dumps(dcdiscovery.search(deep=True), indent=2))
+        return 0
+    if args.uninstall:
+        uninstall()
+        return 0
+    setup_logging(console=args.headless or not FROZEN)
+    apis = [args.api.rstrip("/")] if args.api else list(DEFAULT_APIS)
+    code = clean_code(args.pair) or code_from_name(sys.executable if FROZEN else sys.argv[0])
+    if code and not load_state().get("token"):
+        save_state(pending_code=code)
+
+    # A download opened by the person: install it, start the installed copy, show its page, and leave.
+    if FROZEN and not args.background and not args.no_install and not args.headless:
         try:
-            token = call(args.api, "", "POST", "/connector/pair", {"code": args.pair})["token"]
-        except urllib.error.HTTPError as e:
-            print("That code didn't work (wrong or expired). Make a new one in DineCaptain." if e.code == 404 else f"Pairing failed ({e.code}).", file=sys.stderr)
-            return 1
-        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(token)
-        log.info("paired; token saved to %s", TOKEN_FILE)
-    if not token and os.path.exists(TOKEN_FILE):
-        with open(TOKEN_FILE) as f:
-            token = f.read().strip()
-    if not token.startswith("dcc_"):
-        print("Pair first: --pair CODE (from DineCaptain: Cameras, Site connectors, Pair).", file=sys.stderr)
+            if os.path.abspath(bundle_path()) != os.path.abspath(installed_path()):
+                if SYSTEM == "Windows" and wait_for_page(0.5):
+                    stop_running()  # an older copy is running; the new one replaces it
+                    time.sleep(1)
+                exe = install()
+            else:
+                exe = installed_exe()
+            start_installed(exe)
+        except Exception:  # noqa: BLE001 - fall back to running from the downloaded file
+            log.exception("couldn't install; running from the downloaded file")
+            return run(apis, args, open_page=True)
+        if wait_for_page():
+            webbrowser.open(f"http://127.0.0.1:{PORT}/")
+            return 0
+        return run(apis, args, open_page=True)
+    return run(apis, args, open_page=not args.background and not args.headless)
+
+
+def run(apis: list[str], args, open_page: bool) -> int:
+    sock = claim_port()
+    if sock is None:  # already running: the pending code (if any) is picked up by it
+        if open_page:
+            webbrowser.open(f"http://127.0.0.1:{PORT}/")
+        else:
+            print(f"{NAME} is already running on this computer (http://127.0.0.1:{PORT}).", file=sys.stderr)
+        return 0
+    link = Link(apis, headless=args.headless)
+    serve(link, sock)
+    log.info("%s %s started (%s); status page http://127.0.0.1:%d", NAME, VERSION, SYSTEM, PORT)
+    if open_page:
+        webbrowser.open(f"http://127.0.0.1:{PORT}/")
+    if args.headless and not link.token and not load_state().get("pending_code"):
+        print("Pair first: --pair ABCD-EFGH (the code from DineCaptain: Cameras, Site connectors, Pair).", file=sys.stderr)
         return 2
-    if not shutil.which("ffmpeg"):
-        print("Install ffmpeg first (for example: sudo apt install ffmpeg).", file=sys.stderr)
-        return 2
-    relays: dict[str, Relay | Pictures] = {}
-    log.info("connector %s started", VERSION)
-    while True:
-        try:
-            cfg = call(args.api, token, "GET", "/connector/config")
-            wanted = {c["id"]: c for c in cfg["cameras"]}
-            for cid in list(relays):
-                if cid not in wanted:
-                    relays.pop(cid).close()
-            for cid, c in wanted.items():
-                mode = Relay if c.get("publish_url") else Pictures  # video relay only when the cloud media server takes it
-                if cid in relays and not isinstance(relays[cid], mode):
-                    relays.pop(cid).close()
-                if cid in relays:
-                    relays[cid].update(c)
-                else:
-                    relays[cid] = Relay(c) if mode is Relay else Pictures(c, args.api, token)
-            call(args.api, token, "POST", "/connector/heartbeat",
-                 {"version": VERSION, "cameras": [{"id": r.id, "status": r.status, "detail": r.detail} for r in relays.values()]})  # fmt: skip
-            time.sleep(min(int(cfg.get("poll_seconds", 60)), 300))
-        except urllib.error.HTTPError as e:
-            if e.code == 401:
-                print("DineCaptain refused this connector's token (revoked?). Stopping.", file=sys.stderr)
-                for r in relays.values():
-                    r.close()
-                return 1
-            log.warning("DineCaptain answered %s; trying again in 30s", e.code)
-            time.sleep(30)
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            log.warning("can't reach DineCaptain (%s); trying again in 30s", type(e).__name__)
-            time.sleep(30)
+    link.run()
+    return 0
 
 
 if __name__ == "__main__":

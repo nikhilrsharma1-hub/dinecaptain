@@ -1,0 +1,84 @@
+name: Connector downloads
+# Builds the site connector for Windows, Mac and Linux and publishes them as a GitHub release named after its version
+# (connector-v<VERSION>). Servers fetch the version their code expects with infra/deploy/fetch-connector.sh.
+on:
+  push:
+    branches: [main, launch-features]
+    paths: ["services/connector/**", ".github/workflows/connector.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install av==19.0.2 && python -m unittest discover -s services/connector/tests -v
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: windows }
+          - { os: macos-14, platform: mac-arm64 }
+          - { os: macos-15-intel, platform: mac-x64 }
+          - { os: ubuntu-22.04, platform: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r services/connector/build/requirements.txt
+      - run: bash services/connector/build/build.sh ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: connector-${{ matrix.platform }}
+          path: services/connector/dist/DineCaptainConnector-*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: always() && needs.build.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, pattern: connector-*, merge-multiple: true }
+      - name: Manifest
+        run: |
+          set -euo pipefail
+          V=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' services/connector/dcconnector.py)
+          echo "V=$V" >> "$GITHUB_ENV"
+          cd artifacts
+          python3 - "$V" <<'PY'
+          import hashlib, json, os, sys
+          names = {"windows": "DineCaptainConnector-windows-x64.exe", "mac-arm64": "DineCaptainConnector-mac-arm64.zip",
+                   "mac-x64": "DineCaptainConnector-mac-x64.zip", "linux-x64": "DineCaptainConnector-linux-x64"}
+          files = {}
+          for k, n in names.items():
+              if os.path.exists(n):
+                  files[k] = {"file": n, "size": os.path.getsize(n), "sha256": hashlib.sha256(open(n, "rb").read()).hexdigest()}
+          if not files:
+              sys.exit("no builds")
+          json.dump({"version": sys.argv[1], "commit": os.environ["GITHUB_SHA"], "files": files}, open("manifest.json", "w"), indent=1)
+          print(json.dumps(files, indent=1))
+          PY
+      - name: Publish release connector-v${{ env.V }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          T="connector-v$V"
+          if gh release view "$T" >/dev/null 2>&1; then
+            gh release upload "$T" artifacts/* --clobber
+          else
+            gh release create "$T" artifacts/* --target "$GITHUB_SHA" --title "DineCaptain Connector $V" --latest=false \
+              --notes "Site connector downloads (built from ${GITHUB_SHA::12}). Served to restaurants by DineCaptain itself."
+          fi

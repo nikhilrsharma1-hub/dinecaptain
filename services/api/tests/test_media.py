@@ -40,8 +40,10 @@ async def test_connector_relays_only_its_cameras_and_the_worker_reads_them_from_
     captain, _ = await join(client, new_client, "captain")
     assert (await captain.post("/api/v1/vision/connectors", json={"name": "Back office"})).status_code == 403
     made = (await manager.post("/api/v1/vision/connectors", json={"name": "Back office"})).json()
-    assert made["token"].startswith("dcc_") and made["publish_ready"] is True
+    assert "token" not in made and len(made["code"]) == 9 and made["publish_ready"] is True  # it pairs by itself with the code
     conn_id = made["id"]
+    paired = (await new_client().post("/api/v1/connector/pair", json={"code": made["code"]})).json()
+    assert paired["token"].startswith("dcc_") and paired["connector"] == "Back office" and paired["restaurant"]
     # A relayed camera may use a private address (it is read inside the restaurant), and needs a live connector.
     bad = await client.post(
         "/api/v1/cameras", json={"name": "Patio", "source_kind": "connector", "stream_url": "rtsp://192.168.1.64:554/s1"}
@@ -54,7 +56,7 @@ async def test_connector_relays_only_its_cameras_and_the_worker_reads_them_from_
     assert cam["stream_label"] == "rtsp://192.168.1.64:554/s1"  # the password never comes back
 
     connector = new_client()
-    connector.headers["authorization"] = f"Bearer {made['token']}"
+    connector.headers["authorization"] = f"Bearer {paired['token']}"
     cfg = (await connector.get("/api/v1/connector/config")).json()
     assert [c["name"] for c in cfg["cameras"]] == ["Patio"]  # only its own cameras
     c0 = cfg["cameras"][0]
@@ -149,5 +151,7 @@ async def test_pair_by_code_and_send_pictures(client, new_client):
     # Another connector can't post pictures for this camera.
     other = (await client.post("/api/v1/vision/connectors", json={"name": "Other"})).json()
     o = new_client()
-    o.headers["authorization"] = f"Bearer {other['token']}"
+    o.headers["authorization"] = (
+        f"Bearer {(await new_client().post('/api/v1/connector/pair', json={'code': other['code']})).json()['token']}"
+    )
     assert (await o.post(f"/api/v1/connector/frames/{cam['id']}", content=pic, headers={"content-type": "image/jpeg"})).status_code == 404

@@ -99,36 +99,40 @@ async def media_auth(request: Request):
 
 
 async def connectors_payload(conn) -> list[dict]:
+    from .connectors import connector_view  # the found devices, open requests and downloads
+
     rows = (
         (
             await conn.execute(
-                text("select id, name, version, created_at, last_seen_at from site_connectors where revoked_at is null order by created_at")
+                text(
+                    "select id, name, version, platform, created_at, last_seen_at, found, found_at, scanning, pair_expires_at, token_hash is not null paired "
+                    "from site_connectors where revoked_at is null order by created_at"
+                )
             )
         )
         .mappings()
         .all()
     )
-    return [dict(r) for r in rows]
+    return [await connector_view(conn, dict(r)) for r in rows]
 
 
 @router.post("/vision/connectors", status_code=201)
 async def add_connector(body: ConnectorIn, p: Principal = Depends(current_principal)):
+    """A connector to download. It pairs by itself with the one-time code carried in the download's file name."""
     tid = p.require_role(*MANAGERS)
-    token = "dcc_" + new_token()
     async with tx(tid, p.user_id) as conn:
         outlet = (await conn.execute(text("select id from outlets where archived_at is null order by created_at limit 1"))).scalar_one()
         cid = (
             await conn.execute(
-                text(
-                    "insert into site_connectors (tenant_id, outlet_id, name, token_hash, created_by) values (:t, :o, :n, :h, :u) returning id"
-                ),
-                {"t": tid, "o": outlet, "n": body.name, "h": token_hash(token), "u": p.user_id},
+                text("insert into site_connectors (tenant_id, outlet_id, name, created_by) values (:t, :o, :n, :u) returning id"),
+                {"t": tid, "o": outlet, "n": body.name, "u": p.user_id},
             )
         ).scalar_one()
+        code = await current_code(conn, cid)
         await audit(conn, tid, p.user_id, "connector.added", str(cid), {"name": body.name})
         await emit(conn, tid, "vision", None)
-        # The token is shown once; only its hash is kept.
-        return await _cameras_payload(conn, p) | {"token": token, "id": cid, "publish_ready": bool(get_settings().media_publish_url)}
+        return await _cameras_payload(conn, p) | {"id": cid, "code": code, "expires_in": PAIR_MINUTES * 60,
+                                                   "publish_ready": bool(get_settings().media_publish_url)}  # fmt: skip
 
 
 @router.delete("/vision/connectors/{connector_id}")
@@ -171,7 +175,9 @@ async def current_connector(authorization: str = Header(default="")) -> Connecto
 
 @router.get("/connector/config")
 async def connector_config(c: Connector = Depends(current_connector)):
-    """The connector's cameras: the local address to read, and where (with a fresh token) to push each one."""
+    """The connector's cameras (local address to read, where to push with a fresh token) and any requests waiting for it."""
+    from .connectors import take_jobs
+
     s = get_settings()
     async with tx(c.tenant_id) as conn:
         cams = (
@@ -186,6 +192,15 @@ async def connector_config(c: Connector = Depends(current_connector)):
             .mappings()
             .all()
         )
+        me = (
+            await conn.execute(
+                text(
+                    "select x.name, t.name restaurant, x.watch_until > now() watched from site_connectors x join tenants t on t.id = x.tenant_id where x.id = :c"
+                ),
+                {"c": c.id},
+            )
+        ).first()
+        jobs = await take_jobs(conn, c.id)
     out = []
     for cam in cams:
         local = streams.unseal(cam["stream_enc"])
@@ -196,22 +211,18 @@ async def connector_config(c: Connector = Depends(current_connector)):
         fps = 3 if "raised_hand" in (cam["modules"] or []) else 1
         out.append({"id": cam["id"], "name": cam["name"], "local_url": local, "publish_url": f"{s.media_publish_url}/{path}" if s.media_publish_url else None,
                     "publish_user": "connector", "publish_token": sign(path, "publish", PUBLISH_TTL), "fps": fps})  # fmt: skip
-    return {"cameras": out, "poll_seconds": 60, "publish_ready": bool(s.media_publish_url)}
+    # Every 30 s normally; every 3 s while someone is setting it up in DineCaptain, so a camera list comes back at once.
+    return {"cameras": out, "jobs": jobs, "poll_seconds": 3 if (me and me.watched) or jobs else 30,
+            "publish_ready": bool(s.media_publish_url), "connector": me.name if me else "", "restaurant": me.restaurant if me else ""}  # fmt: skip
 
 
 @router.post("/connector/heartbeat")
 async def connector_heartbeat(body: ConnectorBeatIn, c: Connector = Depends(current_connector)):
+    from .connectors import record_beat
+
     async with tx(c.tenant_id) as conn:
-        await conn.execute(
-            text("update site_connectors set last_seen_at = now(), version = :v where id = :c"), {"v": body.version, "c": c.id}
-        )
-        for cam in body.cameras:
-            detail = {"relaying": "Relaying to the cloud", "connecting": "Connecting", "failed": "Relay failed"}[cam.status]
-            await conn.execute(
-                text("update cameras set relay_status = :s where id = :id and connector_id = :c"),
-                {"s": (f"{detail}: {cam.detail}" if cam.detail else detail)[:200], "id": cam.id, "c": c.id},
-            )
-        await emit(conn, c.tenant_id, "vision", None)
+        if await record_beat(conn, c, body):
+            await emit(conn, c.tenant_id, "vision", None)
     return {"ok": True}
 
 
@@ -268,20 +279,41 @@ def _clean(code: str) -> str:
     return "".join(ch for ch in code.upper() if ch in PAIR_ALPHABET)
 
 
+async def current_code(conn, connector_id, fresh: bool = False) -> str:
+    """The connector's one-time code: the one still valid (so the page and the download agree), or a new one."""
+    if not fresh:
+        r = (
+            await conn.execute(
+                text(
+                    "select pair_code_enc from site_connectors where id = :c and pair_expires_at > now() + interval '2 minutes' and pair_code_enc is not null"
+                ),
+                {"c": connector_id},
+            )
+        ).first()
+        code = streams.unseal(r.pair_code_enc) if r else None
+        if code:
+            return code
+    code = _code()
+    await conn.execute(
+        text(
+            "update site_connectors set pair_code_hash = :h, pair_code_enc = :e, pair_expires_at = now() + make_interval(mins => :m), "
+            "watch_until = now() + interval '20 minutes' where id = :c and revoked_at is null"
+        ),
+        {"h": token_hash(_clean(code)), "e": streams.seal(code), "m": PAIR_MINUTES, "c": connector_id},
+    )
+    return code
+
+
 @router.post("/vision/connectors/{connector_id}/pair-code")
 async def pair_code(connector_id: uuid.UUID, p: Principal = Depends(current_principal)):
-    """A short code (valid 15 minutes) to type into the connector on site, instead of copying a long token."""
+    """A short code (valid 15 minutes) to type into the connector on site, when it isn't in the download's file name."""
     tid = p.require_role(*MANAGERS)
-    code = _code()
     async with tx(tid, p.user_id) as conn:
-        r = await conn.execute(
-            text(
-                "update site_connectors set pair_code_hash = :h, pair_expires_at = now() + make_interval(mins => :m) where id = :c and revoked_at is null"
-            ),
-            {"h": token_hash(_clean(code)), "m": PAIR_MINUTES, "c": connector_id},
-        )
-        if r.rowcount == 0:
+        if not (
+            await conn.execute(text("select 1 from site_connectors where id = :c and revoked_at is null"), {"c": connector_id})
+        ).first():
             raise ApiError(404, "not_found", "Connector not found.")
+        code = await current_code(conn, connector_id)
         await audit(conn, tid, p.user_id, "connector.pair_code", str(connector_id))
     return {"code": code, "expires_in": PAIR_MINUTES * 60}
 
@@ -300,12 +332,20 @@ async def pair(body: PairIn, request: Request):
     async with tx(c.tenant_id) as conn:
         await conn.execute(
             text(
-                "update site_connectors set token_hash = :t, pair_code_hash = null, pair_expires_at = null, last_seen_at = now() where id = :c"
+                "update site_connectors set token_hash = :t, pair_code_hash = null, pair_code_enc = null, pair_expires_at = null, "
+                "last_seen_at = now(), watch_until = now() + interval '20 minutes' where id = :c"
             ),
             {"t": token_hash(token), "c": c.id},
         )
+        me = (
+            await conn.execute(
+                text("select x.name, t.name restaurant from site_connectors x join tenants t on t.id = x.tenant_id where x.id = :c"),
+                {"c": c.id},
+            )
+        ).first()
         await audit(conn, c.tenant_id, None, "connector.paired", str(c.id))
-    return {"token": token}
+        await emit(conn, c.tenant_id, "vision", None)
+    return {"token": token, "connector": me.name, "restaurant": me.restaurant}
 
 
 @router.post("/connector/frames/{camera_id}", status_code=204)

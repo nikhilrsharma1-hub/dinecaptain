@@ -27,6 +27,9 @@ else
   say "First install: no database to back up yet"
 fi
 
+say "Fetching the site connector downloads"
+infra/deploy/fetch-connector.sh || echo "WARNING: connector downloads not updated; the Cameras page says so until they are."
+
 say "Building version $RELEASE"
 dc build --pull api web
 
