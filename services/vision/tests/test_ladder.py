@@ -153,3 +153,17 @@ def test_ladder_runs_pose_only_for_people_at_tables_when_hands_matter():
     got = ladder.detect("u", frame, zones=zones, want_hands=True)
     assert pose.calls == 1 and got[0].keypoints and got[0].score == 0.9  # joints added; the person detector stays the authority
     assert ladder.name == "fake-person+fake-pose" and ladder.stats == {"person_runs": 2, "pose_runs": 1}
+
+
+def test_ladder_keeps_a_seated_person_the_small_detector_missed():
+    """A real ceiling camera: the person detector saw the seated guest on one picture and not the next."""
+    at_table = Person((0.2, 0.15, 0.3, 0.45), 0.9)
+    zones = [Zone("t1", TABLE)]
+    person, pose = FakePerson([at_table]), FakePose()
+    ladder = LadderDetector(person, pose)
+    assert len(ladder.detect("u", Frame(np.zeros((10, 10, 3), np.uint8), 0.0, 0), zones=zones, want_hands=True)) == 1
+    person.people = []  # missed on the next picture
+    got = ladder.detect("u", Frame(np.zeros((10, 10, 3), np.uint8), 0.5, 1), zones=zones, want_hands=True)
+    assert len(got) == 1 and got[0].keypoints and pose.calls == 2  # the pose model's person stands in, joints and all
+    # Long after anyone was at a table, an empty picture no longer costs a pose run.
+    assert ladder.detect("u", Frame(np.zeros((10, 10, 3), np.uint8), 60.0, 2), zones=zones, want_hands=True) == [] and pose.calls == 2

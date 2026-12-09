@@ -202,20 +202,36 @@ class YoloxDetector:
 
 class LadderDetector:
     """S1 router. People come from the person detector; joints (for a raised hand) come from the pose model, run
-    only when someone is inside a table area and the camera watches for raised hands. Pose people are matched to
-    detector boxes by overlap, so the person detector stays the authority on who is there."""
+    only when someone is at a table and the camera watches for raised hands. Pose people are matched to detector
+    boxes by overlap.
+
+    The small person detector misses seated people from a ceiling camera on some pictures (found on a real office
+    camera: it saw 1 to 4 of 6 people, a different set each picture, while the pose model saw them all). A person who
+    flickers is never tracked as seated, so their raised hand was ignored. So while a table has had someone at it in
+    the last few seconds, the pose model keeps running and the people it finds at tables are added when the person
+    detector missed them.
+    """
+
+    KEEP_SECONDS = 10.0  # keep looking with the pose model this long after it last saw someone at a table
 
     def __init__(self, person: Detector, pose: Detector | None = None):
         self.person, self.pose = person, pose
         self.name = person.name + (f"+{pose.name}" if pose else "")
         self.stats = {"person_runs": 0, "pose_runs": 0}
+        self.at_table: dict[str, float] = {}  # camera -> when the pose model last saw someone at a table
 
     def detect(self, camera_url: str, frame: Frame, zones=None, want_hands: bool = False) -> list[Person]:
         from .core import anchor, inside, iou
 
+        def seated(p: Person) -> bool:
+            return any(inside(anchor(p), z.polygon) for z in zones)
+
         self.stats["person_runs"] += 1
         people = self.person.detect(camera_url, frame)
-        if not (self.pose and want_hands and zones and any(any(inside(anchor(p), z.polygon) for z in zones) for p in people)):
+        if not (self.pose and want_hands and zones):
+            return people
+        recent = frame.t - self.at_table.get(camera_url, float("-inf")) <= self.KEEP_SECONDS
+        if not (recent or any(seated(p) for p in people)):
             return people
         self.stats["pose_runs"] += 1
         posed = self.pose.detect(camera_url, frame)
@@ -223,4 +239,7 @@ class LadderDetector:
             best = max(posed, key=lambda q: iou(p.bbox, q.bbox), default=None)
             if best is not None and iou(p.bbox, best.bbox) >= 0.3:
                 p.keypoints = best.keypoints
-        return people
+        missed = [q for q in posed if seated(q) and all(iou(q.bbox, p.bbox) < 0.3 for p in people)]
+        if any(seated(q) for q in posed):
+            self.at_table[camera_url] = frame.t
+        return people + missed
