@@ -2,3 +2,4 @@
 # allows shipping the result.
 av==19.0.2
 pyinstaller==6.22.3
+certifi==2026.11.20

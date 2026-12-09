@@ -24,6 +24,7 @@ import platform
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -37,7 +38,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import dcdiscovery
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 NAME = "DineCaptain Connector"
 PORT = 47123
 DEFAULT_APIS = ("https://app.dinecaptain.com", "https://staging.dinecaptain.com")
@@ -109,13 +110,30 @@ class Revoked(Exception):
     pass
 
 
+class Offline(ValueError):
+    """DineCaptain couldn't be reached (not a wrong code): try the same code again shortly."""
+
+
+def _ssl_context() -> ssl.SSLContext:
+    # A packaged Python brings no certificate authorities of its own (macOS especially): use certifi's, bundled with it.
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+SSL = _ssl_context()
+
+
 def call(api: str, token: str, method: str, path: str, body: dict | None = None, timeout: float = 15) -> dict:
     data = json.dumps(body).encode() if body is not None else None
     headers = {"content-type": "application/json", "accept": "application/json", "user-agent": f"DineCaptainConnector/{VERSION}"}
     if token:
         headers["authorization"] = f"Bearer {token}"
     req = urllib.request.Request(api.rstrip("/") + "/api/v1" + path, data=data, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the operator's own DineCaptain, HTTPS
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL) as r:  # noqa: S310 - the operator's own DineCaptain, HTTPS
         return json.loads(r.read() or b"{}")
 
 
@@ -123,7 +141,7 @@ def post_jpeg(api: str, token: str, camera_id: str, jpeg: bytes) -> None:
     req = urllib.request.Request(api.rstrip("/") + f"/api/v1/connector/frames/{camera_id}", data=jpeg, method="POST",
                                  headers={"authorization": f"Bearer {token}", "content-type": "image/jpeg",
                                           "user-agent": f"DineCaptainConnector/{VERSION}"})  # fmt: skip
-    with urllib.request.urlopen(req, timeout=10):  # noqa: S310
+    with urllib.request.urlopen(req, timeout=10, context=SSL):  # noqa: S310
         pass
 
 
@@ -132,17 +150,19 @@ def pair(code: str, apis: list[str]) -> tuple[str, dict]:
     code = clean_code(code)
     if len(code) != 8:
         raise ValueError("The code has 8 letters and numbers, like ABCD-EFGH.")
-    last = "That code didn't work."
+    last, offline = "That code didn't work.", True
     for api in apis:
         try:
             r = call(api, "", "POST", "/connector/pair", {"code": code})
             return api, r
         except urllib.error.HTTPError as e:
+            offline = False
             last = ("That code is wrong or has expired. Make a new one in DineCaptain: Cameras, Site connectors, Pair."
                     if e.code == 404 else "Too many tries. Wait a few minutes." if e.code == 429 else f"DineCaptain answered {e.code}.")  # fmt: skip
-        except (urllib.error.URLError, OSError):
+        except (urllib.error.URLError, OSError) as e:
             last = "Can't reach DineCaptain. Check this computer's internet connection."
-    raise ValueError(last)
+            log.warning("pairing: can't reach %s (%s)", api, getattr(e, "reason", e))
+    raise Offline(last) if offline else ValueError(last)
 
 
 # --- Cameras ----------------------------------------------------------------------------------------------------------
@@ -352,6 +372,11 @@ class Link:
             if pending and not self.token:
                 try:
                     self.pair(pending)
+                except Offline as e:
+                    self.problem = str(e)  # keep the code and try again
+                    self.wake.wait(10)
+                    self.wake.clear()
+                    continue
                 except ValueError as e:
                     self.problem = str(e)
                     save_state(pending_code=None)
