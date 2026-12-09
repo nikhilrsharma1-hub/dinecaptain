@@ -18,6 +18,7 @@ os.environ["DCC_HOME"] = tempfile.mkdtemp()
 
 import dcconnector  # noqa: E402
 import dcdiscovery  # noqa: E402
+import dcrelay  # noqa: E402
 
 ONVIF_REPLY = b"""<?xml version="1.0"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"
  xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"><e:Body><d:ProbeMatches><d:ProbeMatch>
@@ -87,6 +88,25 @@ class Parsers(unittest.TestCase):
     def test_stream_addresses(self):
         self.assertEqual(dcdiscovery.stream_address("hikvision", "192.168.1.64", 554, 3), "rtsp://192.168.1.64:554/Streaming/Channels/302")
         self.assertEqual(dcdiscovery.stream_address("dahua", "192.168.1.9", 554, 2), "rtsp://192.168.1.9:554/cam/realmonitor?channel=2&subtype=1")
+
+
+class CameraAddresses(unittest.TestCase):
+    def test_snapshots_main_stream_and_plain_errors(self):
+        self.assertEqual(dcconnector.snapshot_path("rtsp://a:b@192.168.1.64:554/Streaming/Channels/202"), "/ISAPI/Streaming/channels/202/picture")
+        self.assertEqual(dcconnector.snapshot_path("rtsp://192.168.1.9/cam/realmonitor?channel=3&subtype=1"), "/cgi-bin/snapshot.cgi?channel=3")
+        self.assertIsNone(dcconnector.snapshot_path("rtsp://192.168.1.9/live/ch0"))
+        self.assertEqual(dcconnector.main_stream("rtsp://192.168.1.64:554/Streaming/Channels/402"), "rtsp://192.168.1.64:554/Streaming/Channels/401")
+        self.assertEqual(dcconnector.main_stream("rtsp://192.168.1.9/cam/realmonitor?channel=3&subtype=1"), "rtsp://192.168.1.9/cam/realmonitor?channel=3&subtype=0")
+        url = "rtsp://admin:pw@192.168.1.64:554/Streaming/Channels/402"
+        msg = dcconnector.plain(RuntimeError(f"Server returned 404 Not Found: '{url}'"), url)
+        self.assertIn("no video at this address", msg)
+        self.assertNotIn("pw", dcconnector._short(RuntimeError(f"x {url[:30]}"), url))  # even a cut-off address is hidden
+
+    def test_relay_only_reaches_this_network(self):
+        with self.assertRaises(dcrelay.DestinationDenied):
+            dcrelay.resolve_destination("rtsp://a:b@8.8.8.8:554/x")
+        with self.assertRaises(dcrelay.DestinationDenied):
+            dcrelay.resolve_destination("rtsp://camera.example.com/x")
 
 
 class RecorderLogin(unittest.TestCase):

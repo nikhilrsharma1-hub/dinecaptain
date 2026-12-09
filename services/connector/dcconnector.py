@@ -34,11 +34,12 @@ import urllib.request
 import webbrowser
 from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import dcdiscovery
+import dcrelay
 
-VERSION = "0.3.3"
+VERSION = "0.3.5"
 NAME = "DineCaptain Connector"
 PORT = 47123
 DEFAULT_APIS = ("https://app.dinecaptain.com", "https://staging.dinecaptain.com")
@@ -174,21 +175,78 @@ def with_credentials(url: str, user: str, password: str) -> str:
     return urlunsplit((u.scheme, netloc, u.path, u.query, ""))
 
 
+FIRST_PICTURE_SECONDS = 40  # recorders with H.265+/Smart Codec can take 30 s to send a full picture (as found in SAI)
+ENCRYPTED = "Video can't be decoded: its video encryption is probably on. In the EZVIZ app, switch off Video encryption for this camera."
+
+
+class Undecodable(Exception):
+    """The stream opened but gives no usable picture; the message says why in plain words."""
+
+
 def _short(err: Exception, *secrets: str) -> str:
-    text = (str(err).strip().splitlines() or [type(err).__name__])[-1][:150] or type(err).__name__
+    text = str(err).strip() or type(err).__name__
     for s in secrets:
         if s:
             text = text.replace(s, "<camera>")
-    return re.sub(r"rtsps?://\S+", "<camera>", text)
+    text = re.sub(r"rtsps?://\S+", "<camera>", text)  # never a camera address (it can carry the password)
+    return (text.splitlines() or [type(err).__name__])[-1][:150]
+
+
+def plain(err: Exception, *secrets: str) -> str:
+    """What went wrong with a camera, in words an owner can act on."""
+    if isinstance(err, Undecodable):
+        return str(err)
+    if isinstance(err, dcdiscovery.Rejected):
+        return "The recorder refused the login. Remove the camera and add it again with the right password."
+    if isinstance(err, dcdiscovery.Locked):
+        return "The recorder has locked this login for now; trying again in 10 minutes."
+    text = _short(err, *secrets)
+    if "404" in text:
+        return "The recorder has no video at this address (no camera on that channel, or no such stream)."
+    if "401" in text or "Unauthorized" in text:
+        return "The camera refused the login. Remove it and add it again with the right password."
+    if re.search(r"timed out|Connection refused|No route|unreachable|Errno (60|61|65)\b", text, re.I):
+        return "Can't reach the camera on the network. Check that it is switched on."
+    return text
+
+
+def main_stream(url: str) -> str | None:
+    """The same camera's main stream, for a camera without a sub-stream (Hikvision ...02 -> ...01, Dahua subtype=1 -> 0)."""
+    u = urlsplit(url)
+    m = re.match(r"(.*/Streaming/Channels/\d+)02$", u.path, re.I)
+    if m:
+        return urlunsplit(u._replace(path=m.group(1) + "01"))
+    if re.search(r"(^|&)subtype=1(&|$)", u.query):
+        return urlunsplit(u._replace(query=re.sub(r"(^|&)subtype=1(?=&|$)", r"\1subtype=0", u.query)))
+    return None
+
+
+def snapshot_path(url: str) -> str | None:
+    """The recorder's own JPEG snapshot for this stream: Hikvision /ISAPI/Streaming/channels/<id>/picture,
+    Dahua /cgi-bin/snapshot.cgi?channel=<n>. The recorder decodes the video itself, so the picture is always whole."""
+    u = urlsplit(url)
+    m = re.match(r"/Streaming/Channels/(\d+)$", u.path, re.I)
+    if m:
+        return f"/ISAPI/Streaming/channels/{m.group(1)}/picture"
+    m = re.search(r"(?:^|&)channel=(\d+)", u.query)
+    if u.path.rstrip("/") == "/cam/realmonitor" and m:
+        return f"/cgi-bin/snapshot.cgi?channel={m.group(1)}"
+    return None
+
+
+class NoSnapshots(Exception):
+    """This device doesn't hand out snapshots: read its video stream instead."""
 
 
 class Camera:
     """One camera: reads its local stream with PyAV and either sends pictures or relays the video, restarting with backoff."""
 
-    def __init__(self, cam: dict, link: "Link"):
+    def __init__(self, cam: dict, link: "Link", delay: float = 0.0):
         self.id, self.name, self.cam, self.link = cam["id"], cam["name"], cam, link
         self.status, self.detail, self.sent = "connecting", "", 0
-        self.wait, self.started = 2.0, 0.0
+        self.wait, self.started, self.delay = 5.0, 0.0, delay
+        self.use_main = False  # switched on when the camera has no sub-stream
+        self.snapshots = snapshot_path(cam["local_url"]) is not None  # switched off when the device has none
         self.restart = threading.Event()
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.run, name=f"camera-{self.name}", daemon=True)
@@ -198,70 +256,173 @@ class Camera:
     def relay(self) -> bool:
         return bool(self.cam.get("publish_url"))
 
+    def url(self) -> str:
+        return (main_stream(self.cam["local_url"]) if self.use_main else None) or self.cam["local_url"]
+
     def update(self, cam: dict) -> None:
         old = self.cam
         self.cam = cam
         if (cam["local_url"], cam.get("fps"), bool(cam.get("publish_url"))) != (old["local_url"], old.get("fps"), bool(old.get("publish_url"))):
+            self.use_main = False
+            self.snapshots = snapshot_path(cam["local_url"]) is not None
             self.restart.set()
             self.wait = 0.5
 
     def run(self) -> None:
         import av  # bundled in the download
 
+        # Cameras on one recorder start a couple of seconds apart: a burst of connections can make it drop data.
+        if self.stop.wait(self.delay):
+            return
         while not self.stop.is_set():
             self.restart.clear()
-            cam, self.started = self.cam, time.time()
+            cam, url, self.started = self.cam, self.url(), time.time()
+            wait = None
+            relay = None
             try:
                 self.status, self.detail = "connecting", ""
-                with av.open(cam["local_url"], options={"rtsp_transport": "tcp"}, timeout=(15.0, 15.0)) as inp:
-                    if cam.get("publish_url"):
-                        self._relay(av, inp, cam)
-                    else:
-                        self._pictures(av, inp, cam)
+                if self.snapshots and not cam.get("publish_url"):
+                    try:
+                        self._snapshots(cam)
+                    except NoSnapshots:
+                        log.info("camera %s: no snapshots on this device; reading its video stream", self.name)
+                        self.snapshots = False
+                        continue
+                else:
+                    # Through SAI's relay: it answers the recorder's login on every RTSP request (Hikvision NVRs break
+                    # the session otherwise) and keeps the password out of the decoder.
+                    relay = dcrelay.RtspRelay(url)
+                    with av.open(relay.local_url, options={"rtsp_transport": "tcp"}, timeout=(15.0, 15.0)) as inp:
+                        if cam.get("publish_url"):
+                            self._relay(av, inp, cam)
+                        else:
+                            self._pictures(av, inp, cam)
                 if self.stop.is_set():
                     break
                 err = "The camera stopped sending video" if not self.restart.is_set() else ""
             except Exception as e:  # noqa: BLE001 - any camera or network failure: report it and try again
-                err = _short(e, cam["local_url"])
+                err = plain(e, url, cam["local_url"])
+                if "404" in _short(e, url) and not self.use_main and main_stream(cam["local_url"]):
+                    log.info("camera %s: no sub-stream; using its main stream", self.name)
+                    self.use_main = True
+                    continue
+                if isinstance(e, Undecodable):
+                    wait = 120.0  # nothing will change by itself soon; don't keep the recorder busy
+                if isinstance(e, (dcdiscovery.Rejected, dcdiscovery.Locked)):
+                    wait = 600.0  # never keep trying a refused login: recorders lock the account
+            finally:
+                if relay is not None:
+                    relay.stop()
             if self.stop.is_set():
                 break
             if self.restart.is_set():
                 continue
             self.status, self.detail = "failed", err
+            self.wait = wait or (5.0 if time.time() - self.started > 60 else min(self.wait * 2, 120.0))
             log.warning("camera %s: %s; trying again in %.0fs", self.name, err, self.wait)
-            self.wait = 2.0 if time.time() - self.started > 60 else min(self.wait * 2, 60.0)
             self.stop.wait(self.wait)
 
+    def _snapshots(self, cam: dict) -> None:
+        """Pictures straight from the recorder's snapshot page, at the camera's rate. Raises NoSnapshots if it has none."""
+        u = urlsplit(cam["local_url"])
+        host, path = u.hostname or "", snapshot_path(cam["local_url"])
+        if not dcdiscovery.on_own_network(host):
+            raise Undecodable("This camera isn't on the connector's network.")
+        device = next((d for d in self.link.found.get("devices", []) if d["host"] == host), {})
+        port = int(device.get("http_port") or 80)
+        login = (unquote(u.username or ""), unquote(u.password or ""))
+        client = dcdiscovery.Digest(host, port, *login)
+        fps = min(max(int(cam.get("fps", PICTURE_FPS)), 1), 5)
+        got, fails = False, 0
+        while not (self.stop.is_set() or self.restart.is_set()):
+            started = time.monotonic()
+            try:
+                status, body = client.get(path)
+            except dcdiscovery.Rejected:
+                if not got:
+                    raise
+                client = dcdiscovery.Digest(host, port, *login)  # an expired nonce looks like a refusal: one fresh login
+                status, body = client.get(path)
+            except dcdiscovery.Unreadable:
+                raise NoSnapshots() from None
+            if status in (404, 405, 501) or (status == 200 and not body.startswith(b"\xff\xd8")):
+                if not got:
+                    raise NoSnapshots()
+                fails += 1
+            elif status != 200:
+                fails += 1
+            else:
+                fails, got = 0, True
+                jpeg = body if len(body) <= 600_000 else None
+                if jpeg is None:
+                    raise NoSnapshots()  # too big to send as is: the video stream path scales it down
+                try:
+                    post_jpeg(self.link.api, self.link.token, self.id, jpeg)
+                    self.sent += 1
+                    self.status, self.detail = "relaying", ""
+                except urllib.error.HTTPError as e:
+                    if e.code == 401:
+                        raise Revoked() from e
+                    self.status, self.detail = "failed", f"DineCaptain refused the picture ({e.code})"
+                except (urllib.error.URLError, OSError) as e:
+                    self.status, self.detail = "failed", f"Can't send pictures to DineCaptain ({type(e).__name__})"
+            if fails >= 10:
+                raise Undecodable(f"The recorder stopped giving pictures for this camera (it answered {status}).")
+            self.stop.wait(max(0.05, 1.0 / fps - (time.monotonic() - started)))
+
     def _pictures(self, av, inp, cam: dict) -> None:
+        """Like SAI: every packet is read (so the stream never backs up), undecodable packets before the first full
+        picture are expected and skipped, and nothing is sent until a real key-frame picture has been decoded."""
         stream = inp.streams.video[0]
         stream.thread_type = "AUTO"
         fps = min(max(int(cam.get("fps", PICTURE_FPS)), 1), 5)
-        gap, last, enc = 1.0 / fps, 0.0, None
-        for frame in inp.decode(stream):
+        gap, last = 1.0 / fps, 0.0
+        opened, pictured, packets, keyframes, bad = time.monotonic(), False, 0, 0, 0
+        self.detail = "Waiting for the first full picture"
+        for packet in inp.demux(stream):
             if self.stop.is_set() or self.restart.is_set():
                 return
-            now = time.monotonic()
-            if now - last < gap:
+            if packet.size == 0:
                 continue
-            last = now
-            w = min(1280, frame.width) // 2 * 2
-            h = max(2, int(frame.height * w / max(frame.width, 1)) // 2 * 2)
-            if enc is None or (enc.width, enc.height) != (w, h):
+            packets += 1
+            keyframes += bool(packet.is_keyframe)
+            try:
+                frames = stream.decode(packet)
+                bad = 0
+            except av.error.FFmpegError:
+                frames, bad = [], bad + 1
+                if pictured and bad > 300:
+                    raise Undecodable("The camera's video stopped decoding.") from None
+            if not pictured and time.monotonic() - opened > FIRST_PICTURE_SECONDS:
+                raise Undecodable(ENCRYPTED if keyframes >= 2 else "No full picture arrived in 40 seconds.")
+            for frame in frames:
+                if not pictured and not frame.key_frame:
+                    continue  # before the first key frame a decoder outputs grey placeholders
+                pictured = True
+                now = time.monotonic()
+                if now - last < gap:
+                    continue
+                last = now
+                w = min(1280, frame.width) // 2 * 2
+                h = max(2, int(frame.height * w / max(frame.width, 1)) // 2 * 2)
+                # A fresh encoder per picture (once a second, so cheap): reusing one fails on the second frame when
+                # the camera already sends full-range video, as found on a Hikvision recorder.
                 enc = av.CodecContext.create("mjpeg", "w")
                 enc.width, enc.height, enc.pix_fmt, enc.time_base = w, h, "yuvj420p", Fraction(1, 25)
                 enc.options = {"qmin": "3", "qmax": "9"}
-                enc.open()
-            jpeg = b"".join(bytes(p) for p in enc.encode(frame.reformat(width=w, height=h, format="yuvj420p")))
-            try:
-                post_jpeg(self.link.api, self.link.token, self.id, jpeg)
-                self.sent += 1
-                self.status, self.detail = "relaying", ""
-            except urllib.error.HTTPError as e:
-                if e.code == 401:
-                    raise Revoked() from e
-                self.status, self.detail = "failed", f"DineCaptain refused the picture ({e.code})"
-            except (urllib.error.URLError, OSError) as e:
-                self.status, self.detail = "failed", f"Can't send pictures to DineCaptain ({type(e).__name__})"
+                still = frame.reformat(width=w, height=h, format="yuvj420p")
+                still.pts = None
+                jpeg = b"".join(bytes(p) for p in enc.encode(still)) + b"".join(bytes(p) for p in enc.encode(None))
+                try:
+                    post_jpeg(self.link.api, self.link.token, self.id, jpeg)
+                    self.sent += 1
+                    self.status, self.detail = "relaying", ""
+                except urllib.error.HTTPError as e:
+                    if e.code == 401:
+                        raise Revoked() from e
+                    self.status, self.detail = "failed", f"DineCaptain refused the picture ({e.code})"
+                except (urllib.error.URLError, OSError) as e:
+                    self.status, self.detail = "failed", f"Can't send pictures to DineCaptain ({type(e).__name__})"
 
     def _relay(self, av, inp, cam: dict) -> None:
         target = with_credentials(cam["publish_url"], cam["publish_user"], cam["publish_token"])
@@ -488,7 +649,7 @@ class Link:
             if cid in self.cameras:
                 self.cameras[cid].update(c)
             else:
-                self.cameras[cid] = Camera(c, self)
+                self.cameras[cid] = Camera(c, self, delay=2.0 * sum(1 for x in self.cameras.values() if x.thread.is_alive() and x.status == "connecting"))
 
     def snapshot(self) -> dict:
         hosts: dict[str, int] = {}
