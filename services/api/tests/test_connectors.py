@@ -155,7 +155,10 @@ async def test_download_carries_the_pairing_code(client, new_client, tmp_path, m
         "windows": {"file": "DineCaptainConnector-windows-x64.exe", "size": 18},
         "mac-arm64": {"file": "DineCaptainConnector-mac-arm64.zip", "size": len(buf.getvalue())}}}))  # fmt: skip
     d = view((await client.get("/api/v1/cameras")).json(), cid)["downloads"]
-    assert d["version"] == "0.3.0" and [p["id"] for p in d["platforms"]] == ["windows", "mac-arm64"]
+    assert d["version"] == "0.3.0" and [(p["id"], p["label"]) for p in d["platforms"]] == [
+        ("windows", "Windows"),
+        ("mac-arm64", "Mac (Apple chip)"),
+    ]
 
     r = await client.get(f"/api/v1/vision/connectors/{cid}/download/windows")
     assert r.status_code == 200 and r.content == b"MZ windows program"

@@ -64,9 +64,12 @@ def downloads() -> dict:
             return {"version": None, "platforms": []}
     data = _manifest["data"]
     files = data.get("files") or {}
+    labels = {k: label for k, (label, _) in PLATFORMS.items()}
+    if "mac-arm64" not in files:
+        labels["mac-x64"] = "Mac"  # the Intel build also runs on Apple-chip Macs (through Rosetta)
     return {
         "version": data.get("version"),
-        "platforms": [{"id": k, "label": label, "size": files[k].get("size")} for k, (label, _) in PLATFORMS.items() if k in files],
+        "platforms": [{"id": k, "label": labels[k], "size": files[k].get("size")} for k in PLATFORMS if k in files],
     }
 
 

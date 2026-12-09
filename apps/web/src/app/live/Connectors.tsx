@@ -94,7 +94,8 @@ function DownloadSteps({ connector, canManage }: { connector: SiteConnector; can
     return () => { gone = true; window.clearInterval(t); };
   }, [connector.id, canManage]);
   if (!canManage) return <p className="mt-3 text-sm text-ink-2">A manager can download it and open it on the restaurant's computer.</p>;
-  const ordered = [...platforms].sort((a, b) => Number(b.id === mine) - Number(a.id === mine));
+  const best = platforms.find((p) => p.id === mine)?.id ?? (mine.startsWith("mac") ? platforms.find((p) => p.id.startsWith("mac"))?.id : undefined);
+  const ordered = [...platforms].sort((a, b) => Number(b.id === best) - Number(a.id === best));
   return (
     <div className="mt-4 rounded-lg border bg-surface-2 p-4">
       <ol className="grid gap-3 text-base">
@@ -104,7 +105,7 @@ function DownloadSteps({ connector, canManage }: { connector: SiteConnector; can
           {platforms.length === 0 ? <Alert tone="warn" className="mt-3" title="The download isn't published on this installation yet." />
             : <div className="mt-3 flex flex-wrap gap-2">{ordered.map((p) => (
               <a key={p.id} href={`/api/v1/vision/connectors/${connector.id}/download/${p.id}`} download
-                className={cn("inline-flex h-10 items-center gap-2 rounded-md px-4 text-base font-semibold", p.id === mine ? "bg-brand text-brand-ink hover:bg-brand-strong" : "border border-line-strong bg-surface text-ink hover:bg-surface-3")}>
+                className={cn("inline-flex h-10 items-center gap-2 rounded-md px-4 text-base font-semibold", p.id === best ? "bg-brand text-brand-ink hover:bg-brand-strong" : "border border-line-strong bg-surface text-ink hover:bg-surface-3")}>
                 <Download size={16} aria-hidden />Download for {p.label}{p.size ? <span className="font-normal opacity-80">({Math.round(p.size / 1_000_000)} MB)</span> : null}
               </a>))}</div>}
         </div></li>
