@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Cctv, Download, HardDrive, RefreshCw, Router, Search, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/time";
-import { Alert, Badge, Button, Field, Input, PasswordInput, Select, Spinner } from "@/ui";
+import { Alert, Button, Field, Input, PasswordInput, Select, Spinner } from "@/ui";
 import { api, ApiError, type CamerasData, type FoundDevice, type SiteConnector } from "../api";
 import { confirmAsk } from "../components/Confirm";
 import { Dialog } from "../components/Dialog";
@@ -19,6 +19,13 @@ function thisComputer(): string {
   if (/Mac OS X|Macintosh/i.test(ua)) return "mac-arm64"; // browsers no longer say which chip; Apple chips are most Macs now
   if (/Linux/i.test(ua) && !/Android/i.test(ua)) return "linux-x64";
   return "windows";
+}
+
+/** EZVIZ is Hikvision's home brand: its cameras answer Hikvision's search with models starting CS-. */
+function brandOf(d: FoundDevice) {
+  if (d.vendor === "hikvision" && /^CS-/i.test(d.model)) return "EZVIZ ";
+  if (/^CP-/i.test(d.model)) return "CP Plus ";
+  return d.vendor === "generic" ? "" : `${BRAND[d.vendor]} `;
 }
 
 function deviceTitle(d: FoundDevice) {
@@ -138,9 +145,8 @@ function FoundList({ connector, canManage, onPick }: { connector: SiteConnector;
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-surface-3 text-ink-2">{d.recorder ? <HardDrive size={17} aria-hidden /> : <Cctv size={17} aria-hidden />}</span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold">{deviceTitle(d)}</p>
-                <p className="truncate text-xs text-ink-2">{d.vendor === "generic" ? "" : `${BRAND[d.vendor]} `}{d.recorder ? "recorder" : "camera"} · {d.host}{added > 0 && ` · ${added} added`}</p>
+                <p className="truncate text-xs text-ink-2">{brandOf(d)}{d.recorder ? "recorder" : "camera"} · {d.host}{added > 0 && ` · ${added} added`}</p>
               </div>
-              {d.recorder && <Badge tone="neutral">Recorder</Badge>}
               {canManage && <Button size="sm" variant={d.recorder ? "primary" : "secondary"} aria-label={`Add cameras from ${deviceTitle(d)} at ${d.host}`} onClick={() => onPick(d)}>Add</Button>}
             </li>
           );

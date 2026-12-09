@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import dcdiscovery
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 NAME = "DineCaptain Connector"
 PORT = 47123
 DEFAULT_APIS = ("https://app.dinecaptain.com", "https://staging.dinecaptain.com")
@@ -717,7 +717,7 @@ def main() -> int:
         return 0
     setup_logging(console=args.headless or not FROZEN)
     apis = [args.api.rstrip("/")] if args.api else list(DEFAULT_APIS)
-    code = clean_code(args.pair) or code_from_name(sys.executable if FROZEN else sys.argv[0])
+    code = clean_code(args.pair) or code_from_name(bundle_path() if FROZEN else sys.argv[0])  # on a Mac, the .app folder's name
     if code and not load_state().get("token"):
         save_state(pending_code=code)
 

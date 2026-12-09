@@ -30,6 +30,7 @@ jobs:
           - { os: macos-15-intel, platform: mac-x64 }
           - { os: ubuntu-22.04, platform: linux-x64 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60  # Apple-chip Mac machines can queue for a long time
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

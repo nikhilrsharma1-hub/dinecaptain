@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -124,6 +125,10 @@ class Pairing(unittest.TestCase):
         self.assertEqual(dcconnector.code_from_name("/Applications/DineCaptain Connector WXYZ-2345.app"), "WXYZ2345")
         self.assertEqual(dcconnector.code_from_name("DineCaptainConnector.exe"), "")
         self.assertEqual(dcconnector.clean_code("abcd efgh"), "ABCDEFGH")
+        # A Mac app reads it from its bundle's folder, not from the program inside it.
+        exe = "/private/var/folders/x/AppTranslocation/1/d/DineCaptain Connector QRST-2345.app/Contents/MacOS/DineCaptainConnector"
+        with unittest.mock.patch.object(dcconnector.sys, "executable", exe), unittest.mock.patch.object(dcconnector, "SYSTEM", "Darwin"):
+            self.assertEqual(dcconnector.code_from_name(dcconnector.bundle_path()), "QRST2345")
 
     def test_state_is_private(self):
         dcconnector.save_state(token="dcc_x")
