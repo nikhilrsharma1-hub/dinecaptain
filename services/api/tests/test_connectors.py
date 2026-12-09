@@ -108,6 +108,25 @@ async def test_found_devices_read_and_add_cameras(client, new_client):
     assert again.status_code == 409 and again.json()["error"]["code"] == "login_needed"
 
 
+async def test_cameras_added_on_the_connectors_own_page(client, new_client):
+    await restaurant(client)
+    made, conn = await paired_connector(client, new_client)
+    body = {"host": "192.168.1.64", "username": "viewer", "password": "pw!", "cameras": [
+        {"number": 1, "name": "Gate", "stream": "rtsp://192.168.1.64:554/Streaming/Channels/102"}]}  # fmt: skip
+    # Only for a device it reported, and only streams on that device without a login in them.
+    assert (await conn.post("/api/v1/connector/cameras", json=body)).status_code == 422
+    await conn.post("/api/v1/connector/heartbeat", json={"found": FOUND})
+    bad = body | {"cameras": [{"number": 1, "name": "x", "stream": "rtsp://10.0.0.9:554/x"}]}
+    assert (await conn.post("/api/v1/connector/cameras", json=bad)).status_code == 422
+    assert (await conn.post("/api/v1/connector/cameras", json=body)).json() == {"added": 1}
+    assert (await conn.post("/api/v1/connector/cameras", json=body)).json() == {"added": 0}  # already there
+    cfg = (await conn.get("/api/v1/connector/config")).json()
+    assert cfg["cameras"][0]["local_url"] == "rtsp://viewer:pw%21@192.168.1.64:554/Streaming/Channels/102"
+    listed = (await client.get("/api/v1/cameras")).json()
+    assert [c["name"] for c in listed["cameras"] if c["connector_id"] == made["id"]] == ["Gate"]
+    assert (await new_client().post("/api/v1/connector/cameras", json=body)).status_code == 401
+
+
 async def test_rejected_login_and_rescan(client, new_client):
     await restaurant(client)
     made, conn = await paired_connector(client, new_client)

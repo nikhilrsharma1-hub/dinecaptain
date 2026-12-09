@@ -38,7 +38,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import dcdiscovery
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 NAME = "DineCaptain Connector"
 PORT = 47123
 DEFAULT_APIS = ("https://app.dinecaptain.com", "https://staging.dinecaptain.com")
@@ -285,6 +285,21 @@ class Camera:
         self.stop.set()
 
 
+def read_error(e: Exception) -> str:
+    if isinstance(e, dcdiscovery.Rejected):
+        return "The device refused that username or password. It wasn't tried again, so it won't lock."
+    if isinstance(e, dcdiscovery.Locked):
+        return "The device has locked this account for now. Wait for it to unlock (often 30 minutes), then try again."
+    if isinstance(e, dcdiscovery.Unreadable):
+        return "The device answered, but not with a camera list the connector can read."
+    return f"Couldn't reach the device ({type(e).__name__})."
+
+
+def without_login(url: str) -> str:
+    u = urlsplit(url)
+    return urlunsplit((u.scheme, (u.hostname or "") + (f":{u.port}" if u.port else ""), u.path, u.query, ""))
+
+
 # --- The link to DineCaptain --------------------------------------------------------------------------------------------
 
 
@@ -307,6 +322,7 @@ class Link:
         self.publish_ready = False
         self.lock = threading.Lock()
         self.wake = threading.Event()
+        self.logins: dict[str, tuple] = {}  # host -> (username, password, camera list, when): typed on this page, kept 10 minutes
 
     # pairing
     def pair(self, code: str) -> None:
@@ -352,17 +368,51 @@ class Link:
                 login = job.get("login") or {}
                 r = dcdiscovery.read_cameras(device, login.get("username", ""), login.get("password", ""))
                 out |= {"ok": True, "result": r}
-        except dcdiscovery.Rejected:
-            out["error"] = "The device refused that username or password. It wasn't tried again, so it won't lock."
-        except dcdiscovery.Locked:
-            out["error"] = "The device has locked this account for now. Wait for it to unlock (often 30 minutes), then try again."
-        except dcdiscovery.Unreadable:
-            out["error"] = "The device answered, but not with a camera list the connector can read."
-        except OSError as e:
-            out["error"] = f"Couldn't reach the device ({type(e).__name__})."
+        except (dcdiscovery.Rejected, dcdiscovery.Locked, dcdiscovery.Unreadable, OSError) as e:
+            out["error"] = read_error(e)
         with self.lock:
             self.results.append(out)
         self.wake.set()
+
+    # adding cameras from this computer's own page
+    def local_read(self, host: str, username: str, password: str) -> list[dict]:
+        device = next((d for d in self.found.get("devices", []) if d["host"] == host), None)
+        if device is None or not dcdiscovery.on_own_network(host):
+            raise ValueError("That device isn't in the list any more. Search again.")
+        try:
+            r = dcdiscovery.read_cameras(device, username, password)
+        except (dcdiscovery.Rejected, dcdiscovery.Locked, dcdiscovery.Unreadable, OSError) as e:
+            raise ValueError(read_error(e)) from None
+        self.logins[host] = (username, password, r, time.time())
+        sent = {without_login(c.cam["local_url"]) for c in self.cameras.values()}
+        return [{"number": c["number"], "name": c["name"] or f"Camera {c['number']}", "online": c["online"], "added": c["stream"] in sent}
+                for c in r["cameras"]]  # fmt: skip
+
+    def local_add(self, host: str, picks: list[dict]) -> int:
+        kept = self.logins.get(host)
+        if not kept or time.time() - kept[3] > 600:
+            raise ValueError("Type the login again, then add the cameras.")
+        if not self.token:
+            raise ValueError("Pair with DineCaptain first.")
+        username, password, r, _ = kept
+        by = {c["number"]: c for c in r["cameras"]}
+        cams = [{"number": int(p["number"]), "name": (str(p.get("name") or "").strip() or f"Camera {p['number']}")[:60],
+                 "stream": by[int(p["number"])]["stream"]} for p in picks if int(p.get("number", 0)) in by]  # fmt: skip
+        if not cams:
+            raise ValueError("Tick at least one camera.")
+        try:
+            out = call(self.api, self.token, "POST", "/connector/cameras", {"host": host, "username": username, "password": password, "cameras": cams})
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read()).get("error", {}).get("message")
+            except ValueError:
+                msg = None
+            raise ValueError(msg or f"DineCaptain answered {e.code}.") from None
+        except (urllib.error.URLError, OSError):
+            raise ValueError("Can't reach DineCaptain. Check this computer's internet connection.") from None
+        self.logins.pop(host, None)  # the login now lives only inside DineCaptain's sealed camera addresses
+        self.wake.set()  # pick the new cameras up now
+        return int(out.get("added", 0))
 
     # the loop
     def run(self) -> None:
@@ -441,10 +491,17 @@ class Link:
                 self.cameras[cid] = Camera(c, self)
 
     def snapshot(self) -> dict:
+        hosts: dict[str, int] = {}
+        for c in self.cameras.values():
+            h = urlsplit(c.cam["local_url"]).hostname or ""
+            hosts[h] = hosts.get(h, 0) + 1
+        found = dict(self.found) if self.found else {}
+        if found.get("devices"):
+            found["devices"] = [d | {"sending": hosts.get(d["host"], 0)} for d in found["devices"]]
         return {
             "version": VERSION, "status": self.status, "problem": self.problem, "paired": bool(self.token),
             "restaurant": self.restaurant, "connector": self.connector, "api": self.api,
-            "last_contact": self.last_contact, "scanning": self.scanning, "found": self.found,
+            "last_contact": self.last_contact, "scanning": self.scanning, "found": found,
             "cameras": [{"name": c.name, "status": c.status, "detail": c.detail, "sent": c.sent, "mode": "video" if c.relay else "pictures"}
                         for c in self.cameras.values()],
         }  # fmt: skip
@@ -454,40 +511,63 @@ class Link:
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DineCaptain Connector</title><style>
-:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--ink:#14162b;--ink2:#5b5f78;--line:#e3e5ef;--brand:#1f2a7a;--ok:#0f7a3d;--bad:#b42318}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1020;--card:#191b30;--ink:#f1f2fa;--ink2:#a6a9c2;--line:#2b2e4a;--brand:#8e9bff}}
+:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--ink:#14162b;--ink2:#5b5f78;--line:#e3e5ef;--brand:#1f2a7a;--soft:#eef0fb;--ok:#0f7a3d;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1020;--card:#191b30;--ink:#f1f2fa;--ink2:#a6a9c2;--line:#2b2e4a;--brand:#8e9bff;--soft:#22254a}}
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
 main{max-width:760px;margin:0 auto;padding:32px 20px}h1{font-size:24px;margin:0 0 4px}.sub{color:var(--ink2);margin:0 0 24px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px}
 h2{font-size:17px;margin:0 0 12px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;background:var(--ink2)}
 .ok .dot{background:var(--ok)}.bad .dot{background:var(--bad)}ul{list-style:none;margin:0;padding:0}
-li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}li:first-child{border-top:0}
-.muted{color:var(--ink2);font-size:14px}input{font:inherit;font-size:22px;letter-spacing:.2em;text-transform:uppercase;padding:10px 12px;
-border:1px solid var(--line);border-radius:10px;width:12ch;background:var(--bg);color:var(--ink)}
-button{font:inherit;font-weight:600;padding:10px 16px;border-radius:10px;border:0;background:var(--brand);color:#fff;cursor:pointer}
-button.secondary{background:transparent;color:var(--brand);border:1px solid var(--line)}.err{color:var(--bad);margin-top:8px}
-form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}</style></head><body><main>
+li.row{padding:12px 0;border-top:1px solid var(--line)}li.row:first-child{border-top:0}.line{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.muted{color:var(--ink2);font-size:14px}input{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-width:0}
+input.code{font-size:22px;letter-spacing:.2em;text-transform:uppercase;width:12ch}
+button{font:inherit;font-weight:600;padding:9px 15px;border-radius:10px;border:0;background:var(--brand);color:#fff;cursor:pointer;white-space:nowrap}
+button.secondary{background:transparent;color:var(--brand);border:1px solid var(--line)}button:disabled{opacity:.5;cursor:default}
+.err{color:var(--bad);margin:8px 0 0}.good{color:var(--ok);margin:8px 0 0;font-weight:600}form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.panel{margin-top:12px;padding:14px;border-radius:12px;background:var(--soft)}.panel label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:560px){.grid{grid-template-columns:1fr}}
+.cam{display:flex;align-items:center;gap:10px;padding:6px 0}.cam input[type=text]{flex:1}.cam input[type=checkbox]{width:20px;height:20px}</style></head><body><main>
 <h1>DineCaptain Connector</h1><p class="sub">Brings this restaurant's cameras to DineCaptain. Keep this computer on and connected.</p>
 <div id="app"><div class="card">Loading…</div></div></main><script>
 const e=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const post=(p,b)=>fetch(p,{method:"POST",headers:{"content-type":"application/json","x-dc":"1"},body:JSON.stringify(b||{})}).then(r=>r.json());
-let typing=false,err="";
-function ago(t){if(!t)return"never";const s=Math.round(Date.now()/1000-t);return s<60?"just now":s<3600?Math.round(s/60)+" min ago":Math.round(s/3600)+" h ago"}
-async function draw(){if(typing)return;let s;try{s=await (await fetch("/status")).json()}catch{document.getElementById("app").innerHTML='<div class="card bad"><span class="dot"></span>The connector isn\\'t running. Open DineCaptain Connector again.</div>';return}
+let s=null,err="",open=null,cams=null,busy=false,openErr="",done="",typing=false,shown="";
+const brand=x=>x.vendor==="hikvision"&&/^CS-/i.test(x.model)?"EZVIZ":/^CP-/i.test(x.model)?"CP Plus":x.vendor==="generic"?"":x.vendor[0].toUpperCase()+x.vendor.slice(1);
+function ago(t){if(!t)return"never";const n=Math.round(Date.now()/1000-t);return n<60?"just now":n<3600?Math.round(n/60)+" min ago":Math.round(n/3600)+" h ago"}
+async function refresh(){try{s=await (await fetch("/status")).json()}catch{s=null}if(!open&&!typing)render()}
+function panel(x){
+ if(cams===null){const ez=x.vendor==="hikvision"&&/^CS-/i.test(x.model);return `<div class="panel"><p style="margin:0 0 10px">Type the ${x.recorder?"recorder's":"camera's"} login: the one you use in its app or on its web page. It is tried once, so a wrong password can't lock it.${ez?" For an EZVIZ camera use <b>admin</b> and the verification code on the sticker under the camera.":""}</p>
+ <form id="lf"><div class="grid" style="flex:1"><div><label for="u">Username</label><input id="u" value="admin" autocomplete="off" style="width:100%"></div><div><label for="p">Password</label><input id="p" type="password" autocomplete="off" style="width:100%"></div></div>
+ <div style="display:flex;gap:8px;margin-top:4px"><button ${busy?"disabled":""}>${busy?"Checking…":"Find its cameras"}</button><button type="button" class="secondary" id="cancel">Cancel</button></div></form>${openErr?`<p class="err">${e(openErr)}</p>`:""}</div>`}
+ const n=cams.filter(c=>c.pick&&!c.added).length;
+ return `<div class="panel"><p style="margin:0 0 6px"><b>${cams.length} camera${cams.length===1?"":"s"}</b> on this ${x.recorder?"recorder":"device"}. Tick the ones to send to DineCaptain; you can rename them.</p>
+ ${cams.map((c,i)=>`<div class="cam"><input type="checkbox" data-i="${i}" aria-label="Add camera ${c.number}" ${c.added?"checked disabled":c.pick?"checked":""}><span class="muted" style="width:2em">${c.number}</span><input type="text" data-n="${i}" value="${e(c.name)}" ${c.added?"disabled":""} aria-label="Name for camera ${c.number}"><span class="muted">${c.added?"Added":c.online?"Online":"No signal"}</span></div>`).join("")}
+ <div style="display:flex;gap:8px;margin-top:10px"><button id="add" ${busy||!n?"disabled":""}>${busy?"Adding…":`Add ${n} camera${n===1?"":"s"} to DineCaptain`}</button><button type="button" class="secondary" id="cancel">Cancel</button></div>${openErr?`<p class="err">${e(openErr)}</p>`:""}</div>`}
+function render(){const app=document.getElementById("app");if(!s){app.innerHTML='<div class="card bad"><span class="dot"></span>The connector isn\\'t running. Open DineCaptain Connector again.</div>';return}
 let h="";
-if(!s.paired){h+=`<div class="card"><h2>Pair with DineCaptain</h2><p class="muted">In DineCaptain open <b>Cameras → Site connectors</b> and press <b>Pair</b> on this connector. Type the code it shows.</p>
-<form id="pf"><input id="code" autocomplete="off" maxlength="9" placeholder="ABCD-EFGH" aria-label="Pairing code"><button>Pair</button></form>${s.problem||err?`<p class="err">${e(err||s.problem)}</p>`:""}</div>`}
+if(!s.paired){h+=`<div class="card"><h2>Pair with DineCaptain</h2><p class="muted">In DineCaptain open <b>Cameras → Site connectors</b>. Type the code shown there.</p>
+<form id="pf"><input id="code" class="code" autocomplete="off" maxlength="9" placeholder="ABCD-EFGH" aria-label="Pairing code"><button>Pair</button></form>${s.problem||err?`<p class="err">${e(err||s.problem)}</p>`:""}</div>`}
 else{const good=s.status==="connected";h+=`<div class="card ${good?"ok":"bad"}"><h2><span class="dot"></span>${good?"Connected":"Not connected right now"}</h2>
 <p>${s.restaurant?`<b>${e(s.restaurant)}</b> · `:""}${e(s.connector||"")}</p><p class="muted">${good?"Last checked in "+ago(s.last_contact):e(s.problem)} · ${e(s.api.replace("https://",""))} · version ${e(s.version)}</p></div>`;
-h+=`<div class="card"><h2>Cameras sent to DineCaptain</h2>${s.cameras.length?"<ul>"+s.cameras.map(c=>`<li><span>${e(c.name)}<br><span class="muted">${c.mode==="video"?"Live video":"About one picture a second"}</span></span><span class="muted">${c.status==="relaying"?"Sending":c.status==="connecting"?"Connecting…":e(c.detail||"Trouble")}</span></li>`).join("")+"</ul>":'<p class="muted">None yet. In DineCaptain, open Cameras, pick a recorder or camera this connector found, and add its cameras.</p>'}</div>`}
-const f=s.found||{},d=f.devices||[];h+=`<div class="card"><h2>Found on this network</h2><p class="muted">${s.scanning?"Searching…":f.at?`${d.length} device${d.length===1?"":"s"} on ${e((f.networks||[]).join(", "))}, searched ${ago(f.at)}`:"Not searched yet."}</p>
-${d.length?"<ul>"+d.map(x=>`<li><span>${e(x.model||x.name||"Camera")}<br><span class="muted">${e(x.vendor==="generic"?"Camera":x.vendor[0].toUpperCase()+x.vendor.slice(1))}${x.recorder?" recorder":" camera"}</span></span><span class="muted">${e(x.host)}</span></li>`).join("")+"</ul>":""}
+h+=`<div class="card"><h2>Cameras sent to DineCaptain</h2>${done?`<p class="good">${e(done)}</p>`:""}${s.cameras.length?"<ul>"+s.cameras.map(c=>`<li class="row line"><span>${e(c.name)}<br><span class="muted">${c.mode==="video"?"Live video":"About one picture a second"}</span></span><span class="muted">${c.status==="relaying"?"Sending":c.status==="connecting"?"Connecting…":e(c.detail||"Trouble")}</span></li>`).join("")+"</ul>":'<p class="muted">None yet. Press <b>Add cameras</b> on a recorder or camera below.</p>'}</div>`}
+const f=s.found||{},d=f.devices||[];h+=`<div class="card"><h2>Found on this network</h2><p class="muted">${s.scanning?"Searching…":f.at?`${d.length} device${d.length===1?"":"s"} on ${e((f.networks||[]).join(", "))}, searched ${ago(f.at)}.`:"Not searched yet."}${d.some(x=>x.recorder)?" If the cameras record to a recorder, add them from the recorder: one login brings in all of them.":""}</p>
+${d.length?"<ul>"+d.map(x=>`<li class="row"><div class="line"><span>${e(x.model||x.name||"Camera")}<br><span class="muted">${e(brand(x))} ${x.recorder?"recorder":"camera"} · ${e(x.host)}${x.sending?` · ${x.sending} sent`:""}</span></span>${s.paired&&open!==x.host?`<button class="${x.recorder?"":"secondary"}" data-open="${e(x.host)}">Add cameras</button>`:""}</div>${open===x.host?panel(x):""}</li>`).join("")+"</ul>":""}
 <p style="margin-top:12px"><button class="secondary" id="scan" ${s.scanning?"disabled":""}>Search again</button></p></div>`;
-document.getElementById("app").innerHTML=h;
-const pf=document.getElementById("pf");if(pf){const c=document.getElementById("code");c.onfocus=()=>typing=true;c.onblur=()=>typing=false;
-pf.onsubmit=async ev=>{ev.preventDefault();typing=false;err="";const r=await post("/pair",{code:c.value});if(!r.ok)err=r.error;draw()}}
-const sc=document.getElementById("scan");if(sc)sc.onclick=async()=>{await post("/search");draw()}}
-draw();setInterval(draw,3000);</script></body></html>"""
+if(h!==shown){shown=h;app.innerHTML=h;wire()}}
+function wire(){
+ const pf=document.getElementById("pf");if(pf){const c=document.getElementById("code");c.onfocus=()=>typing=true;c.onblur=()=>typing=false;pf.onsubmit=async ev=>{ev.preventDefault();typing=false;err="";const r=await post("/pair",{code:c.value});if(!r.ok)err=r.error;refresh()}}
+ document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{open=b.dataset.open;cams=null;openErr="";done="";render();document.getElementById("p")?.focus()});
+ document.querySelectorAll("#cancel").forEach(b=>b.onclick=()=>{open=null;cams=null;openErr="";render()});
+ const lf=document.getElementById("lf");if(lf)lf.onsubmit=async ev=>{ev.preventDefault();const u=document.getElementById("u").value,p=document.getElementById("p").value;if(!p){openErr="Type the password.";render();return}
+  busy=true;openErr="";render();const r=await post("/read",{host:open,username:u,password:p});busy=false;
+  if(r.ok)cams=r.cameras.map(c=>({...c,pick:c.online&&!c.added}));else openErr=r.error;render()};
+ document.querySelectorAll("[data-i]").forEach(b=>b.onchange=()=>{cams[+b.dataset.i].pick=b.checked;render()});
+ document.querySelectorAll("[data-n]").forEach(b=>b.oninput=()=>{cams[+b.dataset.n].name=b.value});
+ const add=document.getElementById("add");if(add)add.onclick=async()=>{busy=true;openErr="";render();
+  const r=await post("/add",{host:open,cameras:cams.filter(c=>c.pick&&!c.added).map(c=>({number:c.number,name:c.name}))});busy=false;
+  if(r.ok){done=`${r.added} camera${r.added===1?"":"s"} added. They appear in DineCaptain under Cameras.`;open=null;cams=null;await refresh();render()}else{openErr=r.error;render()}};
+ const sc=document.getElementById("scan");if(sc)sc.onclick=async()=>{await post("/search");refresh()}}
+refresh();setInterval(refresh,3000);</script></body></html>"""
 
 
 def serve(link: Link, sock: socket.socket) -> ThreadingHTTPServer:
@@ -531,7 +611,7 @@ def serve(link: Link, sock: socket.socket) -> ThreadingHTTPServer:
             if not self._trusted() or self.headers.get("x-dc") != "1":
                 return self._send(403, b"Forbidden", "text/plain")
             try:
-                body = json.loads(self.rfile.read(min(int(self.headers.get("content-length") or 0), 4096)) or b"{}")
+                body = json.loads(self.rfile.read(min(int(self.headers.get("content-length") or 0), 16384)) or b"{}")
             except ValueError:
                 body = {}
             if self.path == "/pair":
@@ -540,6 +620,17 @@ def serve(link: Link, sock: socket.socket) -> ThreadingHTTPServer:
                     return self._json({"ok": True})
                 except ValueError as e:
                     return self._json({"ok": False, "error": str(e)})
+            if self.path == "/read":
+                try:
+                    cams = link.local_read(str(body.get("host", "")), str(body.get("username", ""))[:64], str(body.get("password", ""))[:128])
+                    return self._json({"ok": True, "cameras": cams})
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)})
+            if self.path == "/add":
+                try:
+                    return self._json({"ok": True, "added": link.local_add(str(body.get("host", "")), list(body.get("cameras") or [])[:32])})
+                except (ValueError, TypeError, KeyError) as e:
+                    return self._json({"ok": False, "error": str(e) or "That didn't work."})
             if self.path == "/search":
                 threading.Thread(target=link.scan, kwargs={"deep": True}, daemon=True).start()
                 time.sleep(0.2)
@@ -558,6 +649,10 @@ def claim_port() -> socket.socket | None:
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if SYSTEM == "Windows":
         s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+    else:
+        # A just-stopped copy leaves the port waiting for a minute; reusing it is safe here, as a running copy still
+        # holds it listening and makes bind fail.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind(("127.0.0.1", PORT))
         s.listen(16)

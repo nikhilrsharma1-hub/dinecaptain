@@ -853,6 +853,21 @@ class AddFoundCamera(In):
     section_id: uuid.UUID | None = None
 
 
+class ConnectorCameraIn(In):
+    number: int = Field(ge=1, le=256)
+    name: str = Field(min_length=1, max_length=60)
+    stream: str = Field(min_length=8, max_length=300)
+
+
+class ConnectorAddIn(In):
+    """Cameras the owner ticked on the connector's own page, with the device login typed there."""
+
+    host: str = Field(max_length=15)
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+    cameras: list[ConnectorCameraIn] = Field(min_length=1, max_length=32)
+
+
 class AddFoundIn(In):
     job_id: uuid.UUID
     cameras: list[AddFoundCamera] = Field(min_length=1, max_length=32)

@@ -118,6 +118,27 @@ class RecorderLogin(unittest.TestCase):
         self.assertEqual(len(FakeRecorder.failed), 1)  # never retried, so the recorder doesn't lock
 
 
+class AddFromThisPage(RecorderLogin):
+    def test_read_then_add_sends_the_login_only_with_the_cameras(self):
+        link = dcconnector.Link(["https://example.invalid"], headless=True)
+        link.api, link.token = "https://example.invalid", "dcc_t"
+        link.found = {"devices": [self.device()]}
+        with unittest.mock.patch.object(dcdiscovery, "on_own_network", return_value=True):
+            with self.assertRaises(ValueError) as wrong:
+                link.local_read("127.0.0.1", USER, "nope")
+            self.assertIn("won't lock", str(wrong.exception))
+            cams = link.local_read("127.0.0.1", USER, SECRET)
+        self.assertEqual([(c["number"], c["online"], c["added"]) for c in cams], [(1, True, False), (2, False, False)])
+        sent = {}
+        with unittest.mock.patch.object(dcconnector, "call", side_effect=lambda api, tok, m, path, body=None: sent.update(path=path, body=body) or {"added": 1}):
+            self.assertEqual(link.local_add("127.0.0.1", [{"number": 1, "name": "Front gate"}]), 1)
+        self.assertEqual(sent["path"], "/connector/cameras")
+        self.assertEqual(sent["body"]["cameras"], [{"number": 1, "name": "Front gate", "stream": "rtsp://127.0.0.1:554/Streaming/Channels/102"}])
+        self.assertEqual((sent["body"]["username"], sent["body"]["password"]), (USER, SECRET))
+        with self.assertRaises(ValueError):  # the login isn't kept after adding
+            link.local_add("127.0.0.1", [{"number": 2, "name": "x"}])
+
+
 class Pairing(unittest.TestCase):
     def test_code_in_the_download_name(self):
         self.assertEqual(dcconnector.code_from_name(r"C:\Users\a\Downloads\DineCaptain-Connector-ABCD-EFGH.exe"), "ABCDEFGH")

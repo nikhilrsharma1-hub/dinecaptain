@@ -26,7 +26,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, platform: windows }
-          - { os: macos-15, platform: mac-arm64 }
+          # Apple-chip Macs use the Intel build through Rosetta: GitHub's Apple-chip machines rarely start (capacity).
           - { os: macos-15-intel, platform: mac-x64 }
           - { os: ubuntu-22.04, platform: linux-x64 }
     runs-on: ${{ matrix.os }}

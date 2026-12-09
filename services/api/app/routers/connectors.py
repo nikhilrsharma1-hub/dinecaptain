@@ -27,7 +27,7 @@ from ..db import tx
 from ..deps import MANAGERS, Principal, current_principal
 from ..errors import ApiError
 from ..events import emit
-from ..schemas import AddFoundIn, ConnectorBeatIn, ReadDeviceIn
+from ..schemas import AddFoundIn, ConnectorAddIn, ConnectorBeatIn, ReadDeviceIn
 from . import media
 
 router = APIRouter(prefix="/api/v1", tags=["connectors"])
@@ -317,12 +317,59 @@ async def read_device(connector_id: uuid.UUID, body: ReadDeviceIn, p: Principal 
         return await media._cameras_payload(conn, p) | {"job_id": job}
 
 
+async def _insert_cameras(conn, tid, connector_id, user_id, login: dict, items: list[tuple[str, str, uuid.UUID | None]]) -> int:
+    """Add cameras from a device the connector read. The login goes into each camera's sealed address. Returns how many."""
+    from .cameras import MAX_CAMERAS, _section_ok
+
+    # The connector's own branch: it is the computer at that restaurant.
+    outlet = (await conn.execute(text("select outlet_id from site_connectors where id = :c"), {"c": connector_id})).scalar_one()
+    have = {
+        r.stream_label
+        for r in (
+            await conn.execute(
+                text("select stream_label from cameras where connector_id = :c and archived_at is null"), {"c": connector_id}
+            )
+        ).all()
+    }
+    count = (
+        await conn.execute(text("select count(*) from cameras where outlet_id = :o and archived_at is null"), {"o": outlet})
+    ).scalar_one()
+    added = 0
+    for name, stream, section_id in items:
+        await _section_ok(conn, section_id)
+        u = urlsplit(stream)
+        url = u._replace(
+            netloc=f"{quote(login['u'], safe='')}:{quote(login['p'], safe='')}@{u.hostname}" + (f":{u.port}" if u.port else "")
+        ).geturl()
+        label = await streams.validate("rtsp", "onsite", url)
+        if label in have:
+            continue
+        if count >= MAX_CAMERAS:
+            raise ApiError(409, "too_many", f"An outlet can have up to {MAX_CAMERAS} cameras.")
+        cid = (
+            await conn.execute(
+                text(
+                    "insert into cameras (tenant_id, outlet_id, section_id, name, source_kind, network, stream_enc, stream_label, modules, connector_id) "
+                    "values (:t, :o, :s, :n, 'connector', 'onsite', :enc, :label, :m, :conn) returning id"
+                ),
+                {"t": tid, "o": outlet, "s": section_id, "n": name, "enc": streams.seal(url), "label": label,
+                 "m": ["occupancy", "raised_hand"], "conn": connector_id},
+            )
+        ).scalar_one()  # fmt: skip
+        await audit(conn, tid, user_id, "camera.added", str(cid), {"name": name, "source": label, "via": "connector"})
+        have.add(label)
+        count += 1
+        added += 1
+    if added:
+        await conn.execute(
+            text("update onboarding_steps set status = 'done', updated_at = now() where step = 'cameras' and status <> 'done'")
+        )
+    return added
+
+
 @router.post("/vision/connectors/{connector_id}/add")
 async def add_found(connector_id: uuid.UUID, body: AddFoundIn, p: Principal = Depends(current_principal)):
-    """Add the ticked cameras from a device the connector read. The login goes into each camera's sealed address."""
-    from .cameras import MAX_CAMERAS, _section_ok
-    from .floor import current_outlet
-
+    """Add the ticked cameras from a device the connector read with the login typed here."""
     tid = p.require_role(*MANAGERS)
     async with tx(tid, p.user_id) as conn:
         await _connector(conn, connector_id)
@@ -338,58 +385,39 @@ async def add_found(connector_id: uuid.UUID, body: AddFoundIn, p: Principal = De
         if job is None or not login:
             raise ApiError(409, "login_needed", "Type the device's login again, then add the cameras.")
         streams_by_number = {c["number"]: c["stream"] for c in (job.result or {}).get("cameras", [])}
-        outlet = await current_outlet(conn)
-        have = {
-            r.stream_label
-            for r in (
-                await conn.execute(
-                    text("select stream_label from cameras where connector_id = :c and archived_at is null"), {"c": connector_id}
-                )
-            ).all()
-        }
-        count = (
-            await conn.execute(text("select count(*) from cameras where outlet_id = :o and archived_at is null"), {"o": outlet})
-        ).scalar_one()
-        added = 0
+        items = []
         for cam in body.cameras:
-            stream = streams_by_number.get(cam.number)
-            if stream is None:
+            if cam.number not in streams_by_number:
                 raise ApiError(
                     422, "validation_error", "Some fields need attention.", {"cameras": f"Camera {cam.number} isn't on that device."}
                 )
-            await _section_ok(conn, cam.section_id)
-            u = urlsplit(stream)
-            url = u._replace(
-                netloc=f"{quote(login['u'], safe='')}:{quote(login['p'], safe='')}@{u.hostname}" + (f":{u.port}" if u.port else "")
-            ).geturl()
-            label = await streams.validate("rtsp", "onsite", url)
-            if label in have:
-                continue
-            if count >= MAX_CAMERAS:
-                raise ApiError(409, "too_many", f"An outlet can have up to {MAX_CAMERAS} cameras.")
-            cid = (
-                await conn.execute(
-                    text(
-                        "insert into cameras (tenant_id, outlet_id, section_id, name, source_kind, network, stream_enc, stream_label, modules, connector_id) "
-                        "values (:t, :o, :s, :n, 'connector', 'onsite', :enc, :label, :m, :conn) returning id"
-                    ),
-                    {"t": tid, "o": outlet, "s": cam.section_id, "n": cam.name, "enc": streams.seal(url), "label": label,
-                     "m": ["occupancy", "raised_hand"], "conn": connector_id},
-                )
-            ).scalar_one()  # fmt: skip
-            await audit(conn, tid, p.user_id, "camera.added", str(cid), {"name": cam.name, "source": label, "via": "connector"})
-            have.add(label)
-            count += 1
-            added += 1
+            items.append((cam.name, streams_by_number[cam.number], cam.section_id))
+        added = await _insert_cameras(conn, tid, connector_id, p.user_id, login, items)
         # The login now lives only inside each camera's sealed address.
         await conn.execute(text("update connector_jobs set status = 'added', login_enc = null where id = :j"), {"j": job.id})
-        if added:
-            await conn.execute(
-                text("update onboarding_steps set status = 'done', updated_at = now() where step = 'cameras' and status <> 'done'")
-            )
         await _watch(conn, connector_id)
         await emit(conn, tid, "vision", None)
         return await media._cameras_payload(conn, p) | {"added": added}
+
+
+@router.post("/connector/cameras")
+async def connector_adds_cameras(body: ConnectorAddIn, c: media.Connector = Depends(media.current_connector)):
+    """Cameras added on the connector's own page (on the restaurant's computer, with the login typed there).
+
+    Only for a device the connector found on its own network, and only stream addresses on that device without a login
+    in them; the login goes into each camera's sealed address, as when it is typed in DineCaptain.
+    """
+    async with tx(c.tenant_id) as conn:
+        x = (await conn.execute(text("select found from site_connectors where id = :c for update"), {"c": c.id})).first()
+        if body.host not in {d.get("host") for d in ((x.found if x else None) or {}).get("devices", [])}:
+            raise ApiError(422, "validation_error", "This connector hasn't reported that device. Search again.")
+        clean = _clean_result({"cameras": [cam.model_dump() for cam in body.cameras]}, body.host)
+        if clean is None or len(clean["cameras"]) != len(body.cameras):
+            raise ApiError(422, "validation_error", "A camera address isn't on that device.")
+        items = [(cam["name"], cam["stream"], None) for cam in clean["cameras"]]
+        added = await _insert_cameras(conn, c.tenant_id, c.id, None, {"u": body.username, "p": body.password}, items)
+        await emit(conn, c.tenant_id, "vision", None)
+    return {"added": added}
 
 
 def _mac_zip(src: str, code: str) -> tempfile.SpooledTemporaryFile:
