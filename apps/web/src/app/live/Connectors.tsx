@@ -165,10 +165,13 @@ function ReadDialog({ connector, device, data, onData, onClose }: { connector: S
   const [section, setSection] = useState("");
   const [adding, setAdding] = useState(false);
   const cams = read?.status === "done" ? read.result?.cameras ?? [] : [];
+  // Set the ticks and names once per camera list: later live updates must not undo what the person chose.
+  const ready = read?.status === "done" && read.result ? read.id : null;
   useEffect(() => {
-    if (read?.status !== "done" || !read.result) return;
+    if (!ready || !read?.result) return;
     setPicked(Object.fromEntries(read.result.cameras.map((c) => [c.number, { on: c.online && !c.added, name: c.name || `Camera ${c.number}` }])));
-  }, [read?.status, read?.result]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
   const waiting = !!jobId && (!read || read.status === "waiting" || read.status === "sent");
   const failed = read?.status === "failed" ? read.error : null;
 
