@@ -57,6 +57,8 @@ class Settings:
     hand_window: float = 2.0  # a raised hand must hold for most of this long
     hand_fraction: float = 0.7
     hand_min_samples: int = 5
+    hand_hold: float = 1.0  # or: up in every look for this long, over at least hand_hold_looks looks
+    hand_hold_looks: int = 3
     hand_above: float = 0.8  # wrist this many torso-lengths above the shoulder: roughly above the top of the head
     elbow_slack: float = 0.15  # elbow may be at most this many torso-lengths below the shoulder
     hand_cooldown: float = 30.0  # per table
@@ -267,10 +269,19 @@ class Pipeline:
                 # (a connector sending three a second gives about seven; one a second, three).
                 rate = (n - 1) / span if span > 0 else 0.0
                 need = max(3, min(s.hand_min_samples, round(s.hand_window * rate) + 1))
-                if n < need or span < s.hand_window * 0.8:
+                # A hand up in every look for a second or more (at least three looks) is a call too: at the two looks a
+                # second a connector camera gives, the share-of-window rule alone needed anywhere from 1.7 to 2.2 s
+                # depending on timing, so a 2-second raise was sometimes missed (measured on a real camera).
+                streak = []
+                for when, r, c in reversed(tr.hands):
+                    if not r:
+                        break
+                    streak.append((when, c))
+                held = len(streak) >= s.hand_hold_looks and streak[0][0] - streak[-1][0] >= s.hand_hold
+                if not held and (n < need or span < s.hand_window * 0.8):
                     continue
                 ups = [c for _, r, c in tr.hands if r]
-                frac = len(ups) / n
+                frac = 1.0 if held else len(ups) / n
                 if frac >= s.hand_fraction:
                     # How much of the window the hand was up, marked down only when the joints were poorly seen.
                     conf = round(frac * min(1.0, (sum(ups) / len(ups)) / 0.5), 3)

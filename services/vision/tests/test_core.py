@@ -111,4 +111,9 @@ def test_raised_hand_at_connector_picture_rates():
     assert len(hands(3, [(15.0, 17.5, "raise")])) == 1  # a 2.5 s raise is caught at three pictures a second
     assert len(hands(1, [(15.0, 21.0, "raise")])) == 1  # a held raise is still caught at one a second
     assert hands(3, [(15.0, 15.6, "raise")]) == []  # a flick of the hand is not a call
+    # A 2-second raise is always enough at the two looks a second a real connector camera gave, whenever it starts.
+    for fps in (1.8, 2, 3):
+        for start in (15.0, 15.1, 15.2, 15.3, 15.4, 15.5):
+            assert len(hands(fps, [(start, start + 2.0, "raise")])) == 1, (fps, start)
+    assert hands(2, [(15.0, 15.9, "raise")]) == []  # under a second is still not a call
     assert hands(3, [(10.0, 10.8, "wave_short"), (14.0, 18.0, "stretch"), (22.0, 27.0, "drink"), (30.0, 38.0, "phone")]) == []
