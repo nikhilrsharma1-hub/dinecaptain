@@ -14,7 +14,10 @@ STATE=infra/deploy/.release
 PREVIOUS="$(cat "$STATE" 2>/dev/null || true)"
 export RELEASE="${RELEASE:-$(git rev-parse --short=12 HEAD)}"
 # COMPOSE_OVERRIDE (in the settings file) adds a second compose file, e.g. docker-compose.edge.yml behind a shared proxy.
-dc() { docker compose -f docker-compose.prod.yml ${COMPOSE_OVERRIDE:+-f "$COMPOSE_OVERRIDE"} --env-file "$ENV_FILE" "$@"; }
+# The cloud AI worker is built and started too when its key is set (DC_CLOUD_WORKER_TOKEN); otherwise it stays off.
+EXTRA=""; PROFILE=""
+if [ -n "${DC_CLOUD_WORKER_TOKEN:-}" ]; then EXTRA="vision"; PROFILE="--profile vision"; fi
+dc() { docker compose -f docker-compose.prod.yml ${COMPOSE_OVERRIDE:+-f "$COMPOSE_OVERRIDE"} --env-file "$ENV_FILE" $PROFILE "$@"; }
 say() { printf '\n== %s\n' "$*"; }
 
 say "Checking settings"
@@ -31,16 +34,16 @@ say "Fetching the site connector downloads"
 infra/deploy/fetch-connector.sh || echo "WARNING: connector downloads not updated; the Cameras page says so until they are."
 
 say "Building version $RELEASE"
-dc build --pull api web
+dc build --pull api web $EXTRA
 
 say "Starting"
 # The API applies database changes as it starts. They are written to be safe for the previous version too.
-if ! dc up -d --wait --wait-timeout 180 db api web; then
+if ! dc up -d --wait --wait-timeout 180 db api web $EXTRA; then
   echo "The new version did not become healthy. Recent API log:"
   dc logs --no-color --tail 60 api || true
   if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$RELEASE" ]; then
     say "Going back to $PREVIOUS"
-    RELEASE="$PREVIOUS" dc up -d --wait --wait-timeout 180 api web || true
+    RELEASE="$PREVIOUS" dc up -d --wait --wait-timeout 180 api web || true  # the AI worker stays down until the next good deploy
   fi
   exit 1
 fi
