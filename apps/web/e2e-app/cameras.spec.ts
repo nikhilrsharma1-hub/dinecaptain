@@ -34,7 +34,7 @@ test("a manager connects a camera, confirms its table areas, and a raised hand r
   await axe(page, "cameras empty");
 
   // ----- a camera address that points somewhere it shouldn't is refused -----
-  await page.getByRole("button", { name: "Add your first camera" }).click();
+  await page.getByRole("button", { name: "Or type a camera's address" }).click();
   const add = page.getByRole("dialog");
   await add.getByLabel("Name").fill("Main hall");
   await add.getByLabel("Section").selectOption({ label: "Indoor" });
