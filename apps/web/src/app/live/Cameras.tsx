@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Cctv, Check, Copy, Hand, KeyRound, LayoutGrid, Pencil, Play, Plus, Search, Server, Trash2, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -84,7 +84,8 @@ export function Cameras() {
             return (
               <li key={c.id} className="overflow-hidden rounded-xl border bg-surface" aria-label={c.name}>
                 <div className="relative aspect-video bg-surface-3">
-                  {c.has_snapshot ? <img src={`/api/v1/cameras/${c.id}/snapshot?v=${encodeURIComponent(c.snapshot_at ?? "")}`} alt={`Latest still picture from ${c.name}`} className="h-full w-full object-cover" />
+                  {c.source_kind === "connector" && c.enabled ? <ConnectorPicture camera={c} />
+                    : c.has_snapshot ? <img src={`/api/v1/cameras/${c.id}/snapshot?v=${encodeURIComponent(c.snapshot_at ?? "")}`} alt={`Latest still picture from ${c.name}`} className="h-full w-full object-cover" />
                     : <div className="grid h-full place-items-center text-sm text-ink-2"><span className="flex items-center gap-2"><Cctv size={18} aria-hidden /> No picture yet</span></div>}
                   <Badge tone={st.tone} className={cn("absolute left-3 top-3 shadow-card", st.tone !== "neutral" && "!bg-surface !text-ink")}>
                     <span className={cn("h-2 w-2 rounded-full", { ok: "bg-ok", warn: "bg-warn", crit: "bg-crit", neutral: "bg-ink-3" }[st.tone as "ok" | "warn" | "crit" | "neutral"])} aria-hidden />{st.label}
@@ -181,6 +182,23 @@ export function Cameras() {
       {token && <TokenDialog token={token.value} onClose={() => setToken(null)} />}
       {watching && <LiveView camera={watching} picture={!(d.media.live && d.media.publish_ready)} onClose={() => setWatching(null)} />}
     </Page>
+  );
+}
+
+/** A connector camera's newest picture, refreshed every few seconds, so the card shows what the camera sees now. */
+function ConnectorPicture({ camera }: { camera: Camera }) {
+  const [tick, setTick] = useState(0);
+  const [state, setState] = useState<"loading" | "ok" | "none">("loading");
+  useEffect(() => {
+    const t = window.setInterval(() => { if (!document.hidden) setTick((n) => n + 1); }, 3000);
+    return () => window.clearInterval(t);
+  }, []);
+  return (
+    <>
+      <img src={`/api/v1/cameras/${camera.id}/frame?t=${tick}`} alt={`Latest picture from ${camera.name}`} className={cn("h-full w-full object-cover", state !== "ok" && "invisible")}
+        onLoad={() => setState("ok")} onError={() => setState("none")} />
+      {state !== "ok" && <div className="absolute inset-0 grid place-items-center px-4 text-center text-sm text-ink-2"><span className="flex items-center gap-2"><Cctv size={18} aria-hidden />{state === "loading" ? "Loading the picture…" : "No recent picture. Check that the connector's computer is on."}</span></div>}
+    </>
   );
 }
 

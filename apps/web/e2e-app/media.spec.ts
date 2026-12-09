@@ -75,6 +75,11 @@ test("a manager adds a connector, it finds the cameras, and one login adds them"
   expect(front.local_url).toBe("rtsp://admin:s3cret%21@192.168.1.64:554/Streaming/Channels/102");
   await request.post(`${API}/api/v1/connector/heartbeat`, { headers: auth, data: { cameras: [{ id: front.id, status: "relaying" }] } });
   await expect(card.getByText("Relaying to the cloud")).toBeVisible();
+  // The card shows the camera's newest picture once the connector has sent one (and says so until then).
+  await expect(card.getByText("No recent picture.", { exact: false })).toBeVisible();
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AN//Z", "base64");
+  expect((await request.post(`${API}/api/v1/connector/frames/${front.id}`, { headers: { ...auth, "content-type": "image/jpeg" }, data: jpeg })).status()).toBe(204);
+  await expect(card.getByRole("img", { name: "Latest picture from Front door" })).toBeVisible({ timeout: 10_000 });
   await row.getByRole("button", { name: "Add cameras from DS-7616NI-Q1 at 192.168.1.64" }).click();
   await expect(page.getByRole("dialog").getByText("Find its cameras", { exact: false })).toBeVisible(); // a new login is needed to add more
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
