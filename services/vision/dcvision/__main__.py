@@ -38,11 +38,12 @@ def main() -> int:
         return 0
 
     token = os.environ.get("DCV_TOKEN", "")  # from the environment, so it never shows up in a process list
-    if not token:
+    cloud = os.environ.get("DCV_CLOUD_TOKEN", "")  # DineCaptain's own cloud worker: every restaurant's relayed cameras
+    if not token and not cloud:
         print("Set DCV_TOKEN to the worker token from DineCaptain (Cameras, Add worker).", file=sys.stderr)
         return 2
     from .detectors import LadderDetector, OnnxPoseDetector, ReplayDetector, YoloxDetector
-    from .worker import Api, Worker
+    from .worker import Api, CloudWorker, Worker
 
     if args.detector == "yolox":
         if not args.model:
@@ -60,6 +61,10 @@ def main() -> int:
             print("The replay detector only sees people in test clips: pass --fixtures <folder>.", file=sys.stderr)
             return 2
         detector = ReplayDetector(args.fixtures)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per picture fetched is noise
+    if cloud:
+        CloudWorker(args.api, cloud, detector).run()
+        return 0
     Worker(Api(args.api, token), detector, args.fixtures).run()
     return 0
 

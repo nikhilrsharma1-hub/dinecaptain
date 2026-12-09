@@ -140,18 +140,19 @@ export function Cameras() {
       <Connectors data={d} age={live.age} onData={live.accept} onAdd={() => setModal("connector")} />
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
-        <Panel title="Vision workers" sub="The program that reads the cameras. It runs on a small computer at the restaurant, or in the cloud."
-          footer={d.can_manage ? <Button variant="secondary" icon={<KeyRound size={16} aria-hidden />} onClick={() => setModal("worker")}>Add worker</Button> : undefined}>
-          {d.workers.length === 0 ? <p className="text-md text-ink-2">No worker yet. Cameras stay "not connected" until one is running.</p> : (
+        <Panel title={d.cloud_ai ? "Camera AI" : "Vision workers"}
+          sub={d.cloud_ai ? "DineCaptain reads the pictures from your connector's cameras in the cloud. There is nothing to install or switch on." : "The program that reads the cameras. It runs on a small computer at the restaurant, or in the cloud."}
+          footer={d.can_manage ? <Button variant={d.cloud_ai ? "ghost" : "secondary"} icon={<KeyRound size={16} aria-hidden />} onClick={() => setModal("worker")}>{d.cloud_ai ? "Run a worker of your own instead" : "Add worker"}</Button> : undefined}>
+          {d.workers.length === 0 ? <p className="text-md text-ink-2">{d.cloud_ai ? "It starts by itself within a minute of the first camera being added through a connector." : "No worker yet. Cameras stay \"not connected\" until one is running."}</p> : (
             <ul className="-my-2 divide-y">
               {d.workers.map((w) => (
                 <li key={w.id} className="flex items-center gap-3 py-3">
                   <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl", w.online ? "bg-ok-soft text-ink" : "bg-surface-3 text-ink-2")}><Server size={18} aria-hidden /></span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-bold">{w.name}</p>
-                    <p className="text-sm text-ink-2">{w.online ? "Running" : w.last_seen_at ? `Last heard from ${ago(live.age(w.last_seen_at))}` : "Never connected"}{w.version && ` · version ${w.version}`}</p>
+                    <p className="text-sm text-ink-2">{w.online ? (w.cloud ? "Reading your cameras" : "Running") : w.last_seen_at ? `Last heard from ${ago(live.age(w.last_seen_at))}` : "Never connected"}{!w.cloud && w.version && ` · version ${w.version}`}</p>
                   </div>
-                  {d.can_manage && <Button size="sm" variant="secondary" aria-label={`Revoke ${w.name}`} onClick={async () => {
+                  {d.can_manage && !w.cloud && <Button size="sm" variant="secondary" aria-label={`Revoke ${w.name}`} onClick={async () => {
                     if (await confirmAsk({ title: `Revoke ${w.name}?`, body: "Its token stops working at once. Cameras it was reading go offline until another worker takes over.", cta: "Revoke", danger: true }))
                       await send(`/vision/workers/${w.id}`, { method: "DELETE" }, "Worker revoked");
                   }}>Revoke</Button>}

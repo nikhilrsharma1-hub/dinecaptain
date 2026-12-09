@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import hmac
 import json
 import uuid
 from datetime import UTC, datetime
@@ -69,7 +70,9 @@ async def cameras_payload(conn, p: Principal) -> dict:
     workers = (
         (
             await conn.execute(
-                text("select id, name, version, created_at, last_seen_at from vision_workers where revoked_at is null order by created_at")
+                text(
+                    "select id, name, version, created_at, last_seen_at, cloud from vision_workers where revoked_at is null order by created_at"
+                )
             )
         )
         .mappings()
@@ -110,6 +113,7 @@ async def cameras_payload(conn, p: Principal) -> dict:
         "media": {"live": media.enabled(), "publish_ready": bool(get_settings().media_publish_url)},
         "can_manage": p.role in MANAGERS,
         "fixtures_allowed": not get_settings().is_prod,
+        "cloud_ai": bool(get_settings().cloud_worker_token),
         "thresholds": {"raised_hand": vision.RAISED_HAND_MIN, "occupancy": vision.OCCUPANCY_MIN},
         "now": now,
     }
@@ -373,7 +377,8 @@ async def revoke_worker(worker_id: uuid.UUID, p: Principal = Depends(current_pri
     async with tx(tid, p.user_id) as conn:
         done = (
             await conn.execute(
-                text("update vision_workers set revoked_at = now() where id = :w and revoked_at is null returning 1"), {"w": worker_id}
+                text("update vision_workers set revoked_at = now() where id = :w and revoked_at is null and not cloud returning 1"),
+                {"w": worker_id},
             )
         ).first()
         if not done:
@@ -383,12 +388,35 @@ async def revoke_worker(worker_id: uuid.UUID, p: Principal = Depends(current_pri
 
 
 class Worker:
-    def __init__(self, id: uuid.UUID, tenant_id: uuid.UUID, outlet_id: uuid.UUID):
-        self.id, self.tenant_id, self.outlet_id = id, tenant_id, outlet_id
+    def __init__(self, id: uuid.UUID, tenant_id: uuid.UUID, outlet_id: uuid.UUID, cloud: bool = False):
+        self.id, self.tenant_id, self.outlet_id, self.cloud = id, tenant_id, outlet_id, cloud
 
 
-async def current_worker(authorization: str = Header(default="")) -> Worker:
+CLOUD_PREFIX = "dcp_"  # noqa: S105 - DineCaptain's own cloud worker key (from the server's settings), not a restaurant's
+
+
+def cloud_key_ok(authorization: str) -> bool:
+    """Is this DineCaptain's cloud worker? One platform key, compared in constant time; empty switches it off."""
     scheme, _, token = authorization.partition(" ")
+    key = get_settings().cloud_worker_token
+    return bool(key) and scheme.lower() == "bearer" and token.startswith(CLOUD_PREFIX) and hmac.compare_digest(token.encode(), key.encode())
+
+
+async def current_worker(
+    authorization: str = Header(default=""), x_dc_tenant: str = Header(default=""), x_dc_outlet: str = Header(default="")
+) -> Worker:
+    scheme, _, token = authorization.partition(" ")
+    if cloud_key_ok(authorization):
+        # The cloud worker says which branch it is working for; it acts through that branch's own cloud worker row.
+        try:
+            tenant, outlet = uuid.UUID(x_dc_tenant), uuid.UUID(x_dc_outlet)
+        except ValueError:
+            raise ApiError(400, "bad_request", "Say which restaurant and branch this is for.") from None
+        async with tx() as conn:
+            wid = (await conn.execute(text("select app.cloud_worker(:t, :o)"), {"t": tenant, "o": outlet})).scalar_one()
+        if wid is None:
+            raise ApiError(404, "not_found", "No such branch.")
+        return Worker(wid, tenant, outlet, cloud=True)
     if scheme.lower() == "bearer" and token.startswith(TOKEN_PREFIX):
         async with tx() as conn:
             w = (await conn.execute(text("select * from app.vision_worker(:h)"), {"h": token_hash(token)})).first()
@@ -409,6 +437,16 @@ async def worker_frame(camera_id: uuid.UUID, w: Worker = Depends(current_worker)
     )
 
 
+@router.get("/vision/cloud/outlets")
+async def cloud_outlets(authorization: str = Header(default="")):
+    """For DineCaptain's cloud worker: the branches that have cameras it can read and no worker of their own running."""
+    if not cloud_key_ok(authorization):
+        raise ApiError(401, "unauthorized", "This isn't DineCaptain's cloud worker.")
+    async with tx() as conn:
+        rows = (await conn.execute(text("select tenant_id, outlet_id from app.cloud_outlets()"))).all()
+    return {"outlets": [{"tenant_id": r.tenant_id, "outlet_id": r.outlet_id} for r in rows], "poll_seconds": 30}
+
+
 @router.get("/vision/config")
 async def worker_config(w: Worker = Depends(current_worker)):
     """Everything the worker needs: which streams to read and where each table sits in the picture."""
@@ -419,9 +457,11 @@ async def worker_config(w: Worker = Depends(current_worker)):
                     text(
                         "select id, name, source_kind, network, stream_enc, modules, mapping_version, "
                         "(snapshot_requested_at is not null and (snapshot_at is null or snapshot_at < snapshot_requested_at)) want_snapshot "
-                        "from cameras where outlet_id = :o and archived_at is null and enabled order by created_at"
+                        "from cameras where outlet_id = :o and archived_at is null and enabled "
+                        # The cloud can't reach cameras on a restaurant's own network: only relayed ones and internet streams.
+                        "and (not :cloud or source_kind = 'connector' or (source_kind = 'rtsp' and network = 'internet')) order by created_at"
                     ),
-                    {"o": w.outlet_id},
+                    {"o": w.outlet_id, "cloud": w.cloud},
                 )
             )
             .mappings()

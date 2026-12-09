@@ -44,6 +44,7 @@ services:
       DC_EDGE_IPS: ${EDGE_IPS:-[]}
       DC_COOKIE_SECURE: "true"
       DC_CAMERA_SECRET_KEY: ${DC_CAMERA_SECRET_KEY:?set DC_CAMERA_SECRET_KEY}
+      DC_CLOUD_WORKER_TOKEN: ${DC_CLOUD_WORKER_TOKEN:-}  # DineCaptain's own cloud AI worker; empty switches it off
       DC_PAYMENT_PROVIDER: ${DC_PAYMENT_PROVIDER:-none}
       DC_PAYMENT_WEBHOOK_SECRET: ${DC_PAYMENT_WEBHOOK_SECRET:-}
       DC_SMTP_HOST: ${DC_SMTP_HOST:-}
@@ -96,8 +97,9 @@ services:
     mem_limit: 256m
     logging: *logging
 
-  # Optional: read cameras from this server (relayed cameras, or streams reachable over the internet).
-  # Most restaurants run the worker on a computer on site instead. Start with: --profile vision
+  # DineCaptain's cloud AI: reads every restaurant's relayed cameras from this server. Start with: --profile vision
+  # and DC_CLOUD_WORKER_TOKEN set (python3 -c "import secrets; print('dcp_' + secrets.token_urlsafe(32))").
+  # VISION_CPUS caps what it may use; a busy camera watched for raised hands needs about one core.
   # The S0 -> S1 ladder: a YOLOX person model (Apache-2.0) at ./models/person.onnx, plus a pose model at
   # ./models/pose.onnx that runs only for people seated at a table when raised hands are watched.
   vision:
@@ -108,6 +110,7 @@ services:
     environment:
       DCV_API_URL: http://api:8000
       DCV_TOKEN: ${DCV_TOKEN:-}
+      DCV_CLOUD_TOKEN: ${DC_CLOUD_WORKER_TOKEN:-}  # set: serve every restaurant's relayed cameras (DCV_TOKEN is then unused)
     command: ["run", "--detector", "yolox", "--model", "/models/person.onnx", "--pose-model", "/models/pose.onnx", "--threads", "${VISION_THREADS:-2}"]
     volumes:
       - ${VISION_MODELS:-./models}:/models:ro

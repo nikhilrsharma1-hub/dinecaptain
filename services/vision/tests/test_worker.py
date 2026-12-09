@@ -128,3 +128,34 @@ def test_addresses_are_checked_again_before_connecting(url, network):
 
 def test_private_addresses_are_fine_on_site():
     check_address("rtsp://192.168.1.20:554/stream", "onsite")
+
+
+def test_cloud_worker_takes_turns_between_branches_and_drops_ones_that_leave():
+    """One program, one platform key: it works for each listed branch with that branch's ids on every request."""
+    from dcvision.worker import CloudWorker
+
+    seen, listed = [], [{"tenant_id": "t1", "outlet_id": "o1"}, {"tenant_id": "t2", "outlet_id": "o2"}]
+
+    def api(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer dcp_test"
+        path = request.url.path.removeprefix("/api/v1")
+        if path == "/vision/cloud/outlets":
+            assert "x-dc-tenant" not in request.headers
+            return httpx.Response(200, json={"outlets": listed, "poll_seconds": 0})
+        seen.append((request.headers["x-dc-tenant"], request.headers["x-dc-outlet"], path))
+        if path == "/vision/config":
+            return httpx.Response(200, json={"cameras": [], "poll_seconds": 0, "heartbeat_seconds": 0})
+        return httpx.Response(200, json={"ok": True})
+
+    cloud = CloudWorker("http://api", "dcp_test", ReplayDetector(None), transport=httpx.MockTransport(api))
+    cloud.step()
+    assert {
+        ("t1", "o1", "/vision/config"),
+        ("t2", "o2", "/vision/config"),
+        ("t1", "o1", "/vision/heartbeat"),
+        ("t2", "o2", "/vision/heartbeat"),
+    } <= set(seen)
+    listed.pop()  # the second restaurant removed its cameras
+    seen.clear()
+    cloud.step()
+    assert set(cloud.workers) == {("t1", "o1")} and all(s[0] == "t1" for s in seen)

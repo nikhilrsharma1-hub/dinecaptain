@@ -28,10 +28,18 @@ ANALYSE_FPS = 5.0
 
 
 class Api:
-    def __init__(self, base: str, token: str, transport: httpx.BaseTransport | None = None):
+    def __init__(self, base: str, token: str, transport: httpx.BaseTransport | None = None, headers: dict | None = None):
         self.http = httpx.Client(
-            base_url=base.rstrip("/") + "/api/v1", headers={"authorization": f"Bearer {token}"}, timeout=10, transport=transport
+            base_url=base.rstrip("/") + "/api/v1",
+            headers={"authorization": f"Bearer {token}"} | (headers or {}),
+            timeout=10,
+            transport=transport,
         )
+
+    def get(self, path: str) -> dict:
+        r = self.http.get(path)
+        r.raise_for_status()
+        return r.json()
 
     def config(self) -> dict:
         r = self.http.get("/vision/config")
@@ -253,3 +261,56 @@ class Worker:
         finally:
             for cam in self.cameras.values():
                 cam.close()
+
+
+class CloudWorker:
+    """DineCaptain's own cloud worker: one program, one platform key, every restaurant's cloud-readable cameras.
+
+    It asks the API which branches have such cameras and keeps an ordinary Worker for each (signed in with the platform
+    key plus that branch's ids), all sharing one set of models. Branches take turns, newest picture only, so a busy
+    restaurant makes everyone a little slower and nobody late.
+    """
+
+    def __init__(self, base: str, token: str, detector: Detector, transport: httpx.BaseTransport | None = None):
+        self.base, self.token, self.detector, self.transport = base, token, detector, transport
+        self.api = Api(base, token, transport)
+        self.workers: dict[tuple[str, str], Worker] = {}
+        self.poll_every, self.polled = 30.0, 0.0
+
+    def sync(self) -> None:
+        r = self.api.get("/vision/cloud/outlets")
+        self.poll_every = r.get("poll_seconds", 30)
+        wanted = {(o["tenant_id"], o["outlet_id"]) for o in r["outlets"]}
+        for key in list(self.workers):
+            if key not in wanted:
+                for cam in self.workers.pop(key).cameras.values():
+                    cam.close()
+        for key in wanted - set(self.workers):
+            api = Api(self.base, self.token, self.transport, headers={"x-dc-tenant": key[0], "x-dc-outlet": key[1]})
+            self.workers[key] = Worker(api, self.detector)
+        log.info("cloud worker: serving %d branches", len(self.workers))
+
+    def step(self) -> bool:
+        now = time.time()
+        if now - self.polled >= self.poll_every:
+            self.polled = now
+            try:
+                self.sync()
+            except httpx.HTTPError as e:
+                log.warning("couldn't fetch the list of branches: %s", e)
+        worked = False
+        for w in list(self.workers.values()):
+            worked = w.step() or worked
+        return worked
+
+    def run(self, stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
+        log.info("cloud worker %s started with detector %s", __version__, self.detector.name)
+        try:
+            while not stop.is_set():
+                if not self.step():
+                    stop.wait(0.05)
+        finally:
+            for w in self.workers.values():
+                for cam in w.cameras.values():
+                    cam.close()

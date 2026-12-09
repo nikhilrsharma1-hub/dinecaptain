@@ -220,8 +220,9 @@ export type SiteConnector = {
 };
 export interface CamerasData {
   cameras: Camera[]; tables: { id: string; label: string; section_id: string; seats: number }[]; sections: { id: string; name: string }[];
-  workers: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean }[];
+  workers: { id: string; name: string; version: string; created_at: string; last_seen_at: string | null; online: boolean; cloud: boolean }[];
   connectors: SiteConnector[];
+  cloud_ai: boolean;
   media: { live: boolean; publish_ready: boolean };
   recent: { id: string; kind: VisionModule; confidence: number; outcome: string; observed_at: string; state: string | null; table_label: string | null; camera: string }[];
   can_manage: boolean; fixtures_allowed: boolean; thresholds: { raised_hand: number; occupancy: number }; token?: string; publish_ready?: boolean; now: string;
