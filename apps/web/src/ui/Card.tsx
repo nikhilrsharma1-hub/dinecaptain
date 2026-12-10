@@ -9,7 +9,7 @@ export function SectionTitle({ title, action, sub }: { title: ReactNode; action?
   return (
     <div className="mb-3 flex items-end justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="text-md font-bold tracking-tight">{title}</h2>
+        <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
         {sub && <p className="text-sm text-ink-3">{sub}</p>}
       </div>
       {action}

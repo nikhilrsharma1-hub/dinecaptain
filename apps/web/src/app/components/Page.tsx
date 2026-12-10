@@ -7,8 +7,8 @@ export function Page({ title, sub, action, children, narrow }: { title: ReactNod
     <div className={`mx-auto w-full px-4 py-6 md:px-8 md:py-8 ${narrow ? "max-w-[880px]" : "max-w-[1200px]"}`}>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-xl font-extrabold tracking-tight md:text-2xl">{title}</h1>
-          {sub && <p className="mt-1 text-base text-ink-2">{sub}</p>}
+          <h1 className="text-xl font-bold tracking-tight md:text-[24px] md:leading-8">{title}</h1>
+          {sub && <p className="mt-1 text-base text-ink-3">{sub}</p>}
         </div>
         {action}
       </div>
@@ -31,7 +31,7 @@ export function Panel({ title, sub, children, footer, className }: { title?: Rea
     <section className={`rounded-xl border bg-surface ${className ?? ""}`}>
       {title && (
         <header className="border-b px-5 py-4 md:px-6">
-          <h2 className="text-md font-bold tracking-tight">{title}</h2>
+          <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
           {sub && <p className="mt-0.5 text-sm text-ink-3">{sub}</p>}
         </header>
       )}

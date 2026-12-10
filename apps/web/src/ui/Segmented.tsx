@@ -26,7 +26,7 @@ export function Segmented<T extends string>({
         >
           {o.label}
           {o.count !== undefined && (
-            <span className={cn("tnum rounded-full px-1.5 text-2xs", value === o.value ? "bg-brand text-brand-ink" : "bg-line-strong/60")}>{o.count}</span>
+            <span className={cn("tnum rounded-full px-1.5 text-2xs", value === o.value ? "bg-brand-soft text-brand" : "bg-line-strong/60")}>{o.count}</span>
           )}
         </button>
       ))}

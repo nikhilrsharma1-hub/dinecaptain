@@ -3,7 +3,7 @@ import { BellRing, Check, ChefHat, Radio, Users, WifiOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { fmt } from "@/lib/money";
 import { mmss } from "@/lib/time";
-import { Badge, Button, Segmented, type Tone } from "@/ui";
+import { Button, Segmented } from "@/ui";
 import { api, ApiError, ROLE_LABEL, type Board, type BoardTable, type TableState } from "../api";
 import { confirmAsk } from "../components/Confirm";
 import { Loading, Page, Panel } from "../components/Page";
@@ -16,12 +16,13 @@ import { CloseUnpaid, settled, STATE_LABEL, TASK_ICON, TableSheet } from "./Wait
 const W = 1200, H = 800;
 const SHAPE: Record<TableState, string> = {
   free: "fill-surface stroke-line-strong",
-  seated: "fill-brand-soft stroke-brand",
-  ordered: "fill-ok-soft stroke-ok",
-  attention: "fill-crit-soft stroke-crit",
-  cleaning: "fill-warn-soft stroke-warn",
+  seated: "fill-st-seat/10 stroke-st-seat",
+  ordered: "fill-st-dine/10 stroke-st-dine",
+  attention: "fill-crit-soft stroke-st-call",
+  cleaning: "fill-st-reset/10 stroke-st-reset",
 };
-const TONE: Record<TableState, Tone> = { free: "neutral", seated: "brand", ordered: "ok", attention: "crit", cleaning: "warn" };
+/** Legend swatches match the table outlines. The four state colours were checked together for colour-blind separation. */
+const SWATCH: Record<TableState, string> = { free: "bg-line-strong", seated: "bg-st-seat", ordered: "bg-st-dine", attention: "bg-st-call", cleaning: "bg-st-reset" };
 const LEVEL = ["Sent to waiter", "Reminder sent", "With backup", "With captain"];
 
 /** The whole room at a glance for managers and captains: who's seated, who's waiting, what's stuck. */
@@ -73,7 +74,7 @@ export function LiveFloor() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             {board.sections.length > 1 ? <Segmented label="Section" value={sec?.id ?? ""} onChange={setSection} options={board.sections.map((s) => ({ value: s.id, label: s.name }))} /> : <h2 className="text-md font-bold">{sec?.name}</h2>}
             <ul className="flex flex-wrap gap-1.5" aria-label="Legend">
-              {(Object.keys(STATE_LABEL) as TableState[]).map((s) => <li key={s}><Badge tone={TONE[s]} className={TONE[s] === "neutral" ? "" : "!text-ink"}>{STATE_LABEL[s]} · {count(s)}</Badge></li>)}
+              {(Object.keys(STATE_LABEL) as TableState[]).map((s) => <li key={s} className="inline-flex items-center gap-1.5 text-sm text-ink-2"><span className={cn("h-2.5 w-2.5 rounded-sm", SWATCH[s])} aria-hidden />{STATE_LABEL[s]} · <span className="tnum font-semibold text-ink">{count(s)}</span></li>)}
             </ul>
           </div>
           {board.tables.length === 0 ? <Panel><p className="text-md text-ink-2">No tables yet. Add them in Floor plan and they appear here.</p></Panel> : (

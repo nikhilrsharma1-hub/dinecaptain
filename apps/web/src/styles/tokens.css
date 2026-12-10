@@ -1,7 +1,9 @@
 /*
  * DineCaptain design tokens.
  * Colours are HSL channels so Tailwind can apply alpha (bg-brand/10).
- * Neutrals lean toward the brand indigo ("neel") so greys feel of a piece with it.
+ * Neutrals are a warm paper white, so the brand indigo reads as a deliberate mark rather than a wash.
+ * Indigo is for actions and selection. Saffron (--accent) is the brand mark and the active menu marker only;
+ * the accent badge tone is a quiet slate. Green, amber and red mean state and always ship with a word or icon.
  * Tenant white-label themes override --brand* / --accent* at runtime (see lib/theme.ts),
  * never the neutrals or status colours, so legibility and meaning stay fixed.
  */
@@ -10,35 +12,41 @@
 [data-theme="light"] {
   --font-display: "Plus Jakarta Sans Variable";
 
-  --canvas: 240 22% 96.5%;
+  --canvas: 48 22% 95.5%;
   --surface: 0 0% 100%;
-  --surface-2: 240 25% 98.4%;
-  --surface-3: 238 22% 94%;
-  --ink: 238 32% 12%;
-  --ink-2: 236 13% 36%;
-  --ink-3: 236 11% 42%;
+  --surface-2: 45 29% 97.3%;
+  --surface-3: 45 22% 92.9%;
+  --ink: 230 10% 11.4%;
+  --ink-2: 230 10% 24.3%;
+  --ink-3: 231 6% 42.7%;
   --ink-inverse: 0 0% 100%;
-  --line: 238 20% 90.5%;
-  --line-strong: 238 15% 81%;
+  --line: 45 18% 87.1%;
+  --line-strong: 45 14% 78%;
 
-  --brand: 237 52% 33%;
-  --brand-strong: 237 56% 25%;
-  --brand-soft: 236 72% 96%;
+  --brand: 234 55% 37.5%;
+  --brand-strong: 235 57% 28%;
+  --brand-soft: 231 58% 95.3%;
   --brand-ink: 0 0% 100%;
 
-  --accent: 38 96% 52%;
-  --accent-soft: 42 100% 93%;
-  --accent-ink: 30 60% 14%;
-  --accent-text: 30 70% 24%;
+  --accent: 37 90% 47.8%;
+  --accent-soft: 213 27% 93.5%;
+  --accent-ink: 35 91% 8.8%;
+  --accent-text: 215 22% 34.1%;
 
-  --ok: 153 66% 27%;
-  --ok-soft: 150 55% 93.5%;
-  --warn: 25 92% 37%;
-  --warn-soft: 34 100% 93.5%;
-  --crit: 354 72% 46%;
-  --crit-soft: 354 90% 96%;
-  --info: 199 82% 38%;
-  --info-soft: 198 80% 94%;
+  --ok: 150 66% 29.6%;
+  --ok-soft: 142 42% 92.5%;
+  --warn: 33 100% 31%;
+  --warn-soft: 39 86% 91.4%;
+  --crit: 355 62% 47.1%;
+  --crit-soft: 357 77% 94.9%;
+  --info: 215 22% 34.1%;
+  --info-soft: 213 27% 93.5%;
+
+  /* Table states on the floor: checked together for colour-blind separation; every tile also names its state. */
+  --st-seat: 232 53% 50.8%;
+  --st-dine: 189 100% 32.9%;
+  --st-call: 355 62% 47.1%;
+  --st-reset: 38 100% 39.4%;
 
   /* FSSAI veg / non-veg marks */
   --veg: 145 70% 30%;
@@ -48,38 +56,48 @@
 }
 
 [data-theme="dark"] {
-  --canvas: 237 26% 6.5%;
-  --surface: 237 22% 10%;
-  --surface-2: 237 20% 12.5%;
-  --surface-3: 237 18% 16%;
-  --ink: 236 30% 96%;
-  --ink-2: 236 14% 74%;
-  --ink-3: 236 10% 63%;
-  --ink-inverse: 238 32% 10%;
-  --line: 237 16% 19%;
-  --line-strong: 237 13% 27%;
+  --canvas: 228 14% 6.9%;
+  --surface: 227 16% 11.2%;
+  --surface-2: 228 15% 12.9%;
+  --surface-3: 226 16% 16.3%;
+  --ink: 240 11% 94.7%;
+  --ink-2: 229 11% 81%;
+  --ink-3: 229 9% 64.5%;
+  --ink-inverse: 228 14% 6.9%;
+  --line: 227 14% 19.6%;
+  --line-strong: 227 13% 26.3%;
 
-  --brand: 236 82% 74%;
-  --brand-strong: 236 90% 82%;
-  --brand-soft: 237 38% 19%;
-  --brand-ink: 238 40% 10%;
+  --brand: 235 100% 82.4%;
+  --brand-strong: 235 100% 88.2%;
+  --brand-soft: 234 41% 19.8%;
+  --brand-ink: 237 49% 15.3%;
 
-  --accent: 40 98% 58%;
-  --accent-soft: 36 50% 16%;
-  --accent-ink: 30 60% 10%;
-  --accent-text: 40 95% 68%;
+  --accent: 36 86% 56.7%;
+  --accent-soft: 217 20% 17.3%;
+  --accent-ink: 35 91% 8.8%;
+  --accent-text: 214 23% 76.1%;
 
-  --ok: 150 58% 52%;
-  --ok-soft: 152 40% 14%;
-  --warn: 30 95% 58%;
-  --warn-soft: 28 55% 15%;
-  --crit: 354 88% 64%;
-  --crit-soft: 354 50% 17%;
-  --info: 198 85% 60%;
-  --info-soft: 199 50% 15%;
+  --ok: 151 53% 54.5%;
+  --ok-soft: 146 45% 12.9%;
+  --warn: 37 82% 62.2%;
+  --warn-soft: 40 62% 12.4%;
+  --crit: 356 100% 77.1%;
+  --crit-soft: 354 45% 16.5%;
+  --info: 214 23% 76.1%;
+  --info-soft: 217 20% 17.3%;
+
+  --st-seat: 250 76% 73.3%;
+  --st-dine: 169 100% 32.9%;
+  --st-call: 355 74% 60.6%;
+  --st-reset: 40 95% 42.2%;
 
   --veg: 145 60% 48%;
   --nonveg: 18 70% 56%;
 
   color-scheme: dark;
 }
+
+/* The workspace menu is a dark ink panel in both themes. Its subtree is marked data-theme="dark",
+   so these are set on the document, where that mark cannot override them. */
+:root { --side: 235 34% 12.5%; }
+html[data-theme="dark"] { --side: 228 19% 5.3%; }
