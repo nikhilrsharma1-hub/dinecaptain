@@ -1,7 +1,7 @@
 # DineCaptain runbook
 
 Production: `/opt/dinecaptain/production` on the shared VPS (user `dinecaptain`, ssh alias `dc-vps`), compose project
-`dinecaptain`, behind the shared edge proxy. Staging: `/opt/dinecaptain/staging`. Commands below run from the install folder.
+`dinecaptain`, behind the shared edge proxy. There is no staging copy (removed 2026-12-10): changes are tested with the throwaway test runner, then deployed straight to production from `main`. Commands below run from the install folder.
 
 ```bash
 DC="docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file infra/deploy/.env"

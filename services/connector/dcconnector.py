@@ -39,10 +39,10 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 import dcdiscovery
 import dcrelay
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 NAME = "DineCaptain Connector"
 PORT = 47123
-DEFAULT_APIS = ("https://app.dinecaptain.com", "https://staging.dinecaptain.com")
+DEFAULT_APIS = ("https://app.dinecaptain.com",)
 PICTURE_FPS = 1
 RESCAN_SECONDS = 6 * 3600
 CODE_IN_NAME = re.compile(r"DineCaptain[-_ ]Connector[-_ ]([A-HJ-NP-Z2-9]{4})-?([A-HJ-NP-Z2-9]{4})", re.I)

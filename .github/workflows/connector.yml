@@ -3,7 +3,7 @@ name: Connector downloads
 # (connector-v<VERSION>). Servers fetch the version their code expects with infra/deploy/fetch-connector.sh.
 on:
   push:
-    branches: [main, launch-features]
+    branches: [main]
     paths: ["services/connector/**", ".github/workflows/connector.yml"]
   workflow_dispatch:
 
