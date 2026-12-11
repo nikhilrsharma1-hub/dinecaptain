@@ -137,7 +137,7 @@ test("service night: booking, walk-ins, QR orders, kitchen, waiter, takeaway, sp
   await host.page.goto("/app/reception");
   // Bookings for a day after midnight IST show on that day's list.
   const booking = host.page.getByRole("listitem", { name: /^Mehta, 4 guests/ });
-  if (!(await booking.isVisible().catch(() => false))) await host.page.getByLabel("Day").fill(`${part("year")}-${part("month")}-${part("day")}`);
+  if (!(await booking.isVisible().catch(() => false))) await host.page.getByLabel("Day", { exact: true }).fill(`${part("year")}-${part("month")}-${part("day")}`);
   await expect(booking).toBeVisible();
   await expect(booking.getByText("Online")).toBeVisible();
   await beat(host.page);
