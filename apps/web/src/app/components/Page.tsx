@@ -28,7 +28,7 @@ export function Loading({ error }: { error?: ApiError | null }) {
 
 export function Panel({ title, sub, children, footer, className }: { title?: ReactNode; sub?: ReactNode; children: ReactNode; footer?: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-xl border bg-surface ${className ?? ""}`}>
+    <section className={`min-w-0 rounded-xl border bg-surface ${className ?? ""}`}>
       {title && (
         <header className="border-b px-5 py-4 md:px-6">
           <h2 className="text-[15px] font-semibold leading-6">{title}</h2>
